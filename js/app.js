@@ -10,6 +10,7 @@
 window.App = (function () {
   const { esc, icon } = Shell;
   const TABS = { admin: "관리자", tc: "TC", customer: "고객" };
+  const GOOGLE_G = '<svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true" style="background:#fff;border-radius:50%;padding:1px"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
   const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)" };
   let planCache = {}, dispose = null, seq = 0;
 
@@ -98,6 +99,8 @@ window.App = (function () {
     Shell.setRail(""); Shell.setTabs([]); Shell.setTitle("로그인");
     Shell.setPanel("야호트래블", `<div style="padding:8px 10px;font-size:13px" class="muted">직원 · 인솔자 전용입니다. 고객은 받은 공유 링크로 보시면 됩니다.</div>`);
     el.innerHTML = `<div class="login"><h1>야호트래블 플랜</h1><p class="sub">관리자 · 내부직원 · 인솔자(TC) 로그인</p>
+      <div class="card" style="margin-bottom:12px"><button class="btn primary" id="google" style="width:100%;justify-content:center;padding:10px">${GOOGLE_G} Google 계정으로 로그인</button>
+        <div class="muted" id="gmsg" style="font-size:13px;margin-top:6px">회사에 등록된 직원 · 인솔자 구글 계정으로 들어옵니다.</div></div>
       <form class="card" id="lf">
         <label class="muted" style="font-size:13px">이메일<input class="inp" type="email" name="email" autocomplete="username" required></label>
         <label class="muted" style="font-size:13px">비밀번호<input class="inp" type="password" name="password" autocomplete="current-password" required></label>
@@ -105,6 +108,12 @@ window.App = (function () {
         <div class="muted" id="lmsg" style="font-size:13px"></div></form>
       ${(window.DEMO_PLANS || []).length ? `<div class="card" style="margin-top:12px"><b>데모로 둘러보기</b><p class="muted" style="font-size:13px;margin:4px 0 10px">로그인 없이 0112 북해도 자료로 화면을 봅니다. 참가자는 가짜 이름이고, 고친 내용은 이 브라우저에만 남습니다.</p>
         <button class="btn" id="demo">데모 시작</button></div>` : ""}</div>`;
+    const gerr = Store.takeOAuthError();
+    if (gerr) el.querySelector("#gmsg").textContent = "구글 로그인 실패: " + gerr;
+    el.querySelector("#google").onclick = async () => {
+      el.querySelector("#gmsg").textContent = "구글로 이동 중…";
+      try { await Store.signInGoogle(); } catch (err) { el.querySelector("#gmsg").textContent = "구글 로그인을 시작하지 못했습니다: " + err.message; }
+    };
     el.querySelector("#lf").onsubmit = async e => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));

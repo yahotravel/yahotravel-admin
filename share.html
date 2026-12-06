@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="build" content="20261208v5">
+<meta name="build" content="20261208v6">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>여행 안내 — 야호트래블</title>
-<link rel="stylesheet" href="css/tokens.css?v=20261208v5">
-<link rel="stylesheet" href="css/app.css?v=20261208v5">
+<link rel="stylesheet" href="css/tokens.css?v=20261208v6">
+<link rel="stylesheet" href="css/app.css?v=20261208v6">
 </head>
 <body>
-<script src="js/config.js?v=20261208v5"></script>
-<script src="js/shell.js?v=20261208v5"></script>
-<script src="js/store.js?v=20261208v5"></script>
-<script src="js/views/customer.js?v=20261208v5"></script>
+<script src="js/config.js?v=20261208v6"></script>
+<script src="js/shell.js?v=20261208v6"></script>
+<script src="js/store.js?v=20261208v6"></script>
+<script src="js/views/customer.js?v=20261208v6"></script>
 <script>
 /* 고객 공유 화면: 주소 # 뒤의 토큰으로 고객용 정보만 받아 그린다 (로그인 없음, 레일 · 패널 없음). */
 (async function () {
@@ -25,7 +25,7 @@
   try {
     // 데모 링크(#demo)일 때만 데모 자료를 불러온다 — 실제 공유 화면에는 원가가 든 데모 파일을 싣지 않는다
     const DEMO_FILES = { "demo": "data/demo-0112.js", "demo-1208": "data/demo-1208.js" };
-    if (DEMO_FILES[token] && /^(localhost|127.0.0.1)$/.test(location.hostname)) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = DEMO_FILES[token] + "?v=20261208v5"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    if (DEMO_FILES[token] && /^(localhost|127.0.0.1)$/.test(location.hostname)) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = DEMO_FILES[token] + "?v=20261208v6"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
     const p = token ? await Store.sharedPlan(token) : null;
     if (!p) throw new Error("none");
     window.TRIP = p.itinerary;

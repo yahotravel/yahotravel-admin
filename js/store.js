@@ -22,7 +22,7 @@ window.Store = (function () {
   async function client() {
     if (sb) return sb;
     await loadSdk();
-    sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
+    sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" } });
     return sb;
   }
   function check({ data, error }) { if (error) throw error; return data; }
@@ -46,15 +46,29 @@ window.Store = (function () {
   const uid = () => "demo-" + Math.random().toString(36).slice(2, 10);
 
   /* ---------- 시작 · 로그인 ---------- */
+  let oauthError = null;
   async function init() {
+    // 구글 로그인에서 돌아오면 주소에 ?code=… (또는 ?error=…)가 붙어 온다. SDK가 세션으로 바꾼 뒤 주소에서 지운다.
+    const q = new URLSearchParams(location.search);
+    const fromOAuth = q.has("code") || q.has("error");
+    if (q.has("error")) oauthError = q.get("error_description") || q.get("error");
+    if (fromOAuth) sessionStorage.removeItem(MODE_KEY);
     if (sessionStorage.getItem(MODE_KEY) === "demo") { mode = "demo"; return state(); }
     try {
       const c = await client();
       const { data } = await c.auth.getSession();
       if (data.session) { user = data.session.user; await loadProfile(); mode = "live"; }
-    } catch (e) { /* 통신 안 됨 → 로그인 화면에서 데모 선택 가능 */ }
+    } catch (e) { if (fromOAuth) oauthError = oauthError || e.message; /* 통신 안 됨 → 로그인 화면에서 데모 선택 가능 */ }
+    if (fromOAuth) history.replaceState(null, "", location.pathname + location.hash);
     return state();
   }
+  // 구글 계정으로 로그인 — 구글 화면으로 갔다가 이 주소로 돌아온다 (Supabase › Auth › URL 허용 목록에 이 주소가 있어야 함)
+  async function signInGoogle() {
+    const c = await client();
+    sessionStorage.removeItem(MODE_KEY);
+    check(await c.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } } }));
+  }
+  const takeOAuthError = () => { const e = oauthError; oauthError = null; return e; };
   async function loadProfile() {
     const c = await client();
     const rows = check(await c.from("staff_profiles").select("id, display_name, role, is_active").eq("id", user.id));
@@ -234,7 +248,7 @@ window.Store = (function () {
     return check(await c.rpc("get_shared_plan", { p_token: token }));
   }
 
-  return { init, signIn, signOut, startDemo, setDemoRole, role, state, isOffice, get mode() { return mode; },
+  return { init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, get mode() { return mode; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
     uploadFile, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
