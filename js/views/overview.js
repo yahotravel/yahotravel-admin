@@ -28,7 +28,7 @@ window.Overview = (function () {
       <span class="dd"><b>${dday(p)}</b><span class="badge ${st[1]}">${st[0]}</span></span></a>`;
   }
   function panelList(plans, curId) {
-    return `<div class="panel-sec">플랜 (출발일 역순)</div>` + (plans.length ? plans.map(p => `<a class="nav-item ${p.id === curId ? "on" : ""}" href="#/plans/${p.id}">
+    return `<div class="panel-sec">플랜 (출발일 역순)</div>` + (plans.length ? plans.map(p => `<a class="nav-item ${p.id === curId ? "on cur" : ""}" href="#/plans/${p.id}" ${p.id === curId ? 'aria-current="page"' : ""}>
       <span class="day-dot" style="width:12px;height:12px;background:${planColor(p).mid}"></span>
       <span>${esc(p.title)}<small>${fmtDate(p.start_date)} · ${p.pax}명</small></span></a>`).join("") : `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`);
   }

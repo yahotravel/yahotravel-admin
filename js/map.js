@@ -56,6 +56,8 @@ window.TripMap = (function () {
           <button class="icon-btn" data-m="full" title="전체 화면" aria-label="전체 화면">${Shell.icon("maximize")}</button>
           <button class="icon-btn" data-m="api" title="실제 지도 (OpenStreetMap)" aria-label="실제 지도">${Shell.icon("layers")}</button>
           <button class="icon-btn" data-m="legend" title="범례" aria-label="범례">${Shell.icon("info")}</button>
+          <button class="icon-btn" data-m="zin" title="확대" aria-label="확대">${Shell.icon("plus")}</button>
+          <button class="icon-btn" data-m="zout" title="축소" aria-label="축소"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
           <button class="icon-btn" data-m="reset" title="처음으로" aria-label="처음으로">${Shell.icon("rotate-ccw")}</button>
         </div>
         <div class="map-tip"></div>
@@ -78,12 +80,50 @@ window.TripMap = (function () {
         state.mode = state.mode === "svg" ? "api" : "svg"; b.classList.toggle("on", state.mode === "api"); redraw();
       } else if (m === "legend") {
         state.legend = !state.legend; el.querySelector(".map-legend").hidden = !state.legend; b.classList.toggle("on", !state.legend);
+      } else if (m === "zin" || m === "zout") {
+        if (state.mode === "api" && leaflet) { m === "zin" ? leaflet.zoomIn() : leaflet.zoomOut(); return; }
+        const r = svg.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, m === "zin" ? 1.6 : 1 / 1.6);
       } else if (m === "reset") {
-        state.focus = null; if (options.onReset) options.onReset(); redraw(true);
+        state.focus = null; view.z = 1; view.tx = 0; view.ty = 0; if (options.onReset) options.onReset(); redraw(true);
       }
     });
     document.addEventListener("keydown", e => { if (e.key === "Escape" && state.full) el.querySelector('[data-m="full"]').click(); });
     new ResizeObserver(() => { if (state.mode === "svg") drawSvg(); else if (leaflet) leaflet.invalidateSize(); }).observe(el.querySelector(".map-body"));
+
+    /* ---------- 확대 · 이동 (행정구역 보기) — 휠 · 두 손가락 · 끌기 · +/- 버튼. 글자 · 점 크기는 그대로 ---------- */
+    const view = { z: 1, tx: 0, ty: 0 };
+    let raf = 0, dragged = false;
+    const redrawSoon = () => { if (!raf) raf = setTimeout(() => { raf = 0; drawSvg(); }, 16); };
+    function zoomAt(px, py, f) {
+      const z = Math.min(40, Math.max(1, view.z * f)); f = z / view.z;
+      view.tx = px - (px - view.tx) * f; view.ty = py - (py - view.ty) * f; view.z = z;
+      if (z === 1) { view.tx = 0; view.ty = 0; }
+      redrawSoon();
+    }
+    svg.addEventListener("wheel", e => {
+      if (state.mode !== "svg") return;
+      e.preventDefault(); const r = svg.getBoundingClientRect();
+      zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+    const ptrs = new Map(); let pinch = null;
+    svg.addEventListener("pointerdown", e => { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
+    svg.addEventListener("pointermove", e => {
+      const p = ptrs.get(e.pointerId); if (!p) return;
+      if (ptrs.size === 1) {
+        const dx = e.clientX - p.x, dy = e.clientY - p.y;
+        if (!dragged && Math.hypot(dx, dy) < 4) return;
+        if (!dragged) { dragged = true; try { svg.setPointerCapture(e.pointerId); } catch (er) { /* 무시 */ } }
+        view.tx += dx; view.ty += dy; p.x = e.clientX; p.y = e.clientY; redrawSoon();
+      } else if (ptrs.size === 2) {
+        p.x = e.clientX; p.y = e.clientY;
+        const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), r = svg.getBoundingClientRect();
+        if (pinch) zoomAt((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, d / pinch);
+        pinch = d; dragged = true;
+      }
+    });
+    const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; };
+    svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
+    svg.addEventListener("click", e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
 
     /* ---------- 행정구역 보기 (SVG) ---------- */
     function projector(W, H) {
@@ -91,7 +131,7 @@ window.TripMap = (function () {
       const bw = (BBOX.e - BBOX.w) * k, bh = BBOX.n - BBOX.s;
       const sc = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh);
       const ox = (W - bw * sc) / 2, oy = (H - bh * sc) / 2;
-      return (lat, lon) => [ox + (lon - BBOX.w) * k * sc, oy + (BBOX.n - lat) * sc];
+      return (lat, lon) => [(ox + (lon - BBOX.w) * k * sc) * view.z + view.tx, (oy + (BBOX.n - lat) * sc) * view.z + view.ty];
     }
 
     function drawSvg() {
@@ -118,7 +158,7 @@ window.TripMap = (function () {
         const c = Shell.dayColor(it.d);
         const pts = movePath(it).map(([lon, lat]) => P(lat, lon));
         const dim = state.day && state.day !== it.d;
-        out += `<polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="${c.mid}" stroke-width="${dim ? 2 : 4}" stroke-linecap="round" stroke-linejoin="round" opacity="${dim ? 0.18 : 0.9}"/>`;
+        out += `<polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="${c.mid}" stroke-width="${dim ? 3 : 4.5}" stroke-linecap="round" stroke-linejoin="round" opacity="${dim ? 0.4 : 0.95}"/>`;
       });
 
       // 지역 표시
@@ -129,7 +169,7 @@ window.TripMap = (function () {
         const c = Shell.dayColor(state.day && days.includes(state.day) ? state.day : days[0]);
         const focus = state.focus && a.places.includes(state.focus);
         const r = a.small ? 6 : 10;
-        out += `<g class="area" data-area="${a.id}" style="cursor:pointer" opacity="${on ? 1 : 0.3}">
+        out += `<g class="area" data-area="${a.id}" style="cursor:pointer" opacity="${on ? 1 : 0.55}">
           <circle cx="${x}" cy="${y}" r="${r + (focus ? 6 : 0)}" fill="${c.fill}" stroke="${focus ? "var(--fg)" : c.ink}" stroke-width="${focus ? 3 : 2}"/>
           ${a.small ? "" : `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="800" fill="${c.ink}" style="pointer-events:none">${i + 1}</text>`}
           <text class="map-label" x="${x + r + 6}" y="${y + 4}">${a.name}</text>
@@ -170,16 +210,16 @@ window.TripMap = (function () {
         T().items.filter(it => it.kind === "move").forEach(it => {
           const dim = state.day && state.day !== it.d;
           L.polyline(movePath(it).map(([lon, lat]) => [lat, lon]),
-            { color: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(it.d).p}-m`).trim(), weight: dim ? 2 : 5, opacity: dim ? 0.25 : 0.85 }).addTo(lLayers);
+            { color: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(it.d).p}-m`).trim(), weight: dim ? 3 : 5, opacity: dim ? 0.4 : 0.9 }).addTo(lLayers);
         });
         const bounds = [];
         Object.entries(pl).forEach(([id, p]) => {
           if (p.offmap) return;
           const days = T().items.filter(it => [it.place, it.from, it.to].includes(id)).map(it => it.d);
-          if (state.day && !days.includes(state.day)) return;
+          const dimP = state.day && !days.includes(state.day);
           bounds.push([p.lat, p.lon]);
-          L.circleMarker([p.lat, p.lon], { radius: id === state.focus ? 11 : 8, color: "#fff", weight: 2, fillColor: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(days[0] || 1).p}-d`).trim(), fillOpacity: 1 })
-            .bindTooltip(`${p.name}${p.ja ? " " + p.ja : ""}${p.tbd ? " (" + p.tbd + ")" : ""}`).addTo(lLayers)
+          L.circleMarker([p.lat, p.lon], { radius: id === state.focus ? 11 : dimP ? 6 : 8, color: "#fff", weight: 2, opacity: dimP ? 0.5 : 1, fillColor: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(days[0] || 1).p}-d`).trim(), fillOpacity: dimP ? 0.45 : 1 })
+            .bindTooltip(`${Shell.placeName(p)}${p.tbd ? " (" + p.tbd + ")" : ""}`).addTo(lLayers)
             .on("click", () => options.onPick && options.onPick(id, areaOf(id)));
         });
         if (state.car) L.circleMarker([state.car.lat, state.car.lon], { radius: 9, color: "#fff", weight: 3, fillColor: "#111", fillOpacity: 1 }).bindTooltip("현재 위치").addTo(lLayers);
@@ -213,5 +253,5 @@ window.TripMap = (function () {
     }).join("");
   }
 
-  return { create, get AREAS() { return AREAS_OF(); }, areaOf, loadRoads, roadPaths };
+  return { create, get AREAS() { return AREAS_OF(); }, areaOf, loadRoads, roadPaths, movePath };
 })();

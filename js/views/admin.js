@@ -177,12 +177,12 @@ window.AdminView = (function () {
     const list = await Store.members(plan.id);
     const sec = await Store.secrets(plan.id, list.map(m => m.id));
     box.innerHTML = `
-      <div class="spread" style="margin-bottom:10px"><div class="muted" style="font-size:13px">${list.length}/${plan.pax}명 · 여권번호는 관리자만 봅니다 (TC 화면에는 이름 · 전화 · 객실 · 식이만)</div>
+      <div class="spread" style="margin-bottom:10px"><div class="muted" style="font-size:13px">${list.length}/${plan.pax}명 · 여권번호는 관리자만 봅니다 (TC 화면에는 이름 · 전화 · 객실 · 식이만) · 로그인 이메일을 넣으면 그 고객은 본인 여행만 봅니다</div>
         <div class="row-actions"><button class="btn" id="paste">${icon("upload", "ic-14")} 표에서 붙여넣기</button><button class="btn primary" id="add">${icon("plus", "ic-14")} 고객 추가</button></div></div>
       ${Store.mode === "demo" ? '<div class="note-box">데모 자료는 가짜 이름입니다. 로그인 후 실제 명단을 입력하세요.</div>' : ""}
       <div class="tbl-wrap"><table class="tbl people">
         <thead><tr><th>#</th><th>이름</th><th>영문 (여권)</th><th>성별</th><th>생년월일</th><th>전화</th><th>여권번호 · 만료</th><th>객실</th><th>식이 · 메모</th><th></th></tr></thead>
-        <tbody>${list.map(m => `<tr><td>${m.seq}</td><td class="nm">${esc(m.name_ko)}${m.is_leader ? ' <span class="badge p1">대표</span>' : ""}</td><td>${esc(m.name_en || "")}</td>
+        <tbody>${list.map(m => `<tr><td>${m.seq}</td><td class="nm">${esc(m.name_ko)}${m.is_leader ? ' <span class="badge p1">대표</span>' : ""}${m.email ? `<div class="small muted" title="고객 로그인 이메일">${esc(m.email)}</div>` : ""}</td><td>${esc(m.name_en || "")}</td>
           <td>${m.gender === "M" ? "남" : m.gender === "F" ? "여" : ""}</td><td>${m.birth_date || ""}</td><td>${esc(m.phone || "")}</td>
           <td>${sec[m.id] ? esc(sec[m.id].passport_no || "") + (sec[m.id].passport_expiry ? ` <span class="small">~${sec[m.id].passport_expiry}</span>` : "") : '<span class="muted">—</span>'}</td>
           <td>${esc(m.room_label || "")}</td><td class="small">${esc([m.diet_note, m.note].filter(Boolean).join(" · "))}</td>
@@ -194,6 +194,7 @@ window.AdminView = (function () {
         <label>순번<input class="inp" type="number" name="seq" value="${m.seq || ""}"></label>
         <label>단체 대표 (총무)<select class="inp" name="is_leader"><option value="false">아니오</option><option value="true" ${m.is_leader ? "selected" : ""}>예</option></select></label>
         <label>이름<input class="inp" name="name_ko" value="${esc(m.name_ko || "")}" required maxlength="50"></label>
+        <label class="full">로그인 이메일 (고객이 이 구글 계정으로 들어오면 이 여행만 보임)<input class="inp" type="email" name="email" value="${esc(m.email || "")}" placeholder="name@gmail.com" autocomplete="off"></label>
         <label>영문 (여권 표기)<input class="inp" name="name_en" value="${esc(m.name_en || "")}" style="text-transform:uppercase"></label>
         <label>성별<select class="inp" name="gender"><option value="">—</option><option value="F" ${m.gender === "F" ? "selected" : ""}>여</option><option value="M" ${m.gender === "M" ? "selected" : ""}>남</option></select></label>
         <label>생년월일<input class="inp" type="date" name="birth_date" value="${m.birth_date || ""}"></label>
@@ -279,13 +280,119 @@ window.AdminView = (function () {
   /* ---------- 서류 ---------- */
   async function docs(box, plan) {
     const issued = await Store.documents(plan.id);
-    box.innerHTML = `<div class="doc-cards">${Docs.KINDS.map(([k, ic, t, d]) => `<div class="card"><b>${icon(ic, "ic-14")} ${t}</b><div class="muted" style="font-size:13px">${d}</div>
+    const field = plan.itinerary.docs || [];
+    box.innerHTML = `<div class="spread" style="margin-bottom:8px"><h2 style="margin:0">현장 서류</h2><button class="btn primary" id="fd-add">${icon("plus", "ic-14")} 서류 추가</button></div>
+      <p class="muted" style="font-size:13px;margin-top:0">세관 · 입국 안내문, 초청장, 전자항공권처럼 현장에서 바로 꺼내 보여 줄 서류입니다. TC · 고객 화면의 「긴급」 탭 맨 위에 나옵니다.
+        <b>여권번호 같은 개인정보는 넣지 마세요.</b></p>
+      <div class="tbl-wrap" style="margin-bottom:18px"><table class="tbl"><thead><tr><th>제목</th><th>언제</th><th>보는 사람</th><th>내용</th><th></th></tr></thead>
+        <tbody>${field.map((d, i) => `<tr><td><b>${esc(d.title || "")}</b></td><td class="small">${esc(d.when || "")}</td>
+          <td>${d.audience === "all" ? '<span class="badge p2">고객 · TC</span>' : '<span class="badge">TC만</span>'}</td>
+          <td class="small">${d.body ? "글" : ""}${d.body && d.file ? " · " : ""}${d.file ? "파일 " + esc(d.file_name || "") : ""}</td>
+          <td><button class="btn sm" data-fd="${i}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || '<tr><td colspan="5" class="muted">아직 없습니다</td></tr>'}</tbody></table></div>
+      ${fileListHtml(plan, "proofs")}
+      ${fileListHtml(plan, "promo")}
+      <h2>발행 서류</h2>
+      <div class="doc-cards">${Docs.KINDS.map(([k, ic, t, d]) => `<div class="card"><b>${icon(ic, "ic-14")} ${t}</b><div class="muted" style="font-size:13px">${d}</div>
         <div class="row-actions"><a class="btn sm" href="#/plans/${plan.id}/admin/doc/${k}">${k === "receipt" ? "입금 목록에서 발행" : "열기 · 인쇄"}</a>
         <span class="muted" style="font-size:12px">발행 ${issued.filter(x => x.kind === k).length}건</span></div></div>`).join("")}</div>
       <h2>발행 기록</h2>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>발행일</th><th>종류</th><th>번호</th><th>제목</th></tr></thead>
         <tbody>${issued.map(x => `<tr><td>${x.issued_on}</td><td>${(Docs.KINDS.find(k => k[0] === x.kind) || [, , x.kind])[2]}</td><td style="font-family:var(--font-mono)">${esc(x.doc_no)}</td><td>${esc(x.title || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">아직 발행한 서류가 없습니다</td></tr>'}</tbody></table></div>`;
     if (box.querySelector('[href$="/doc/receipt"]')) box.querySelector('[href$="/doc/receipt"]').href = `#/plans/${plan.id}/admin/payments`;
+    const editField = i => {
+      const d = i == null ? { audience: "tc", lang: "ja" } : Object.assign({}, field[i]);
+      const md = Shell.modal(`<h3>${i == null ? "현장 서류 추가" : "현장 서류"}</h3><form class="form" id="ff">
+        <label class="full">제목<input class="inp" name="title" value="${esc(d.title || "")}" required maxlength="60" placeholder="세관 직원 안내문 (단체 시찰 물품)"></label>
+        <label>언제 쓰나<input class="inp" name="when" value="${esc(d.when || "")}" maxlength="60" placeholder="입국 세관 검사 때"></label>
+        <label>보는 사람<select class="inp" name="audience"><option value="tc" ${d.audience !== "all" ? "selected" : ""}>TC · 관리자만</option><option value="all" ${d.audience === "all" ? "selected" : ""}>고객 · TC 모두</option></select></label>
+        <label>보여 줄 글의 언어<select class="inp" name="lang">${[["ja", "일본어"], ["en", "영어"], ["ko", "한국어"]].map(([v, l]) => `<option value="${v}" ${d.lang === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="full">보여 줄 글 (크게 표시)<textarea class="inp" name="body" rows="7">${esc(d.body || "")}</textarea></label>
+        <label class="full">한국어 뜻 (작게 표시)<textarea class="inp" name="body_ko" rows="4">${esc(d.body_ko || "")}</textarea></label>
+        <label class="full">첨부 파일 (PDF · 사진, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)}` : ""}<input class="inp" type="file" name="upload" accept="application/pdf,image/*"></label>
+        <div class="full row-actions"><button class="btn primary">저장</button>${i != null ? '<button type="button" class="btn danger" id="fdel">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
+          <span class="muted" id="fmsg" style="font-size:13px"></span></div></form>`, true);
+      const save = async list => {
+        const it = Object.assign({}, plan.itinerary, { docs: list });
+        await Store.savePlan(plan.id, { itinerary: it }); plan.itinerary = it;
+      };
+      md.querySelector("#ff").onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target), o = Object.fromEntries(f), up = f.get("upload");
+        const out = { id: d.id || "doc-" + Date.now().toString(36), title: o.title.trim(), when: o.when.trim(), audience: o.audience === "all" ? "all" : "tc", lang: o.lang,
+          body: o.body.replace(/\s+$/, ""), body_ko: o.body_ko.replace(/\s+$/, ""), file: d.file || "", file_name: d.file_name || "" };
+        try {
+          if (up && up.size) {
+            md.querySelector("#fmsg").textContent = "파일 올리는 중…";
+            out.file = await Store.uploadFile(plan.id, up, "field/" + out.audience); out.file_name = up.name;
+          } else if (out.file && !out.file.includes("/field/" + out.audience + "/")) {
+            Shell.toast("보는 사람을 바꾸면 파일을 다시 올려야 합니다"); return;
+          }
+          if (!out.body && !out.file) { md.querySelector("#fmsg").textContent = "글이나 파일 중 하나는 있어야 합니다"; return; }
+          Object.keys(out).forEach(k => { if (out[k] === "") delete out[k]; });
+          const list = field.slice(); if (i == null) list.push(out); else list[i] = out;
+          await save(list); Shell.closeModal(); Shell.toast("저장했습니다"); App.refresh();
+        } catch (err) { md.querySelector("#fmsg").textContent = err.message; }
+      };
+      const del = md.querySelector("#fdel");
+      if (del) del.onclick = async () => {
+        if (!confirm(`「${d.title}」을 목록에서 지울까요?`)) return;
+        try { await save(field.filter((_, k) => k !== i)); Shell.closeModal(); App.refresh(); } catch (err) { Shell.toast(err.message); }
+      };
+    };
+    box.querySelector("#fd-add").onclick = () => editField(null);
+    box.querySelectorAll("[data-fd]").forEach(b => b.onclick = () => editField(+b.dataset.fd));
+    wireFileList(box, plan, "proofs"); wireFileList(box, plan, "promo");
+  }
+
+  /* 고객 증빙 서류(itinerary.proofs) · 홍보물(itinerary.promo) — 파일을 올리면 고객 탭 · 홍보 탭에 그대로 나온다 */
+  const FL = {
+    proofs: { h: "고객 증빙 서류", folder: "proof", accept: "application/pdf,image/*",
+      help: "세금계산서 · 현금영수증 · 영수증 · 견적서 · 계약서 · 보험 가입증명처럼 고객이 요구하는 증빙을 올리면, 이 플랜 참가 고객이 「고객」 탭에서 내려받습니다. (공유 링크에는 나오지 않습니다)" },
+    promo: { h: "홍보물", folder: "promo", accept: "application/pdf,image/*",
+      help: "고객에게 홍보한 자료(어필 PDF · 포스터 · 카드뉴스 그림)를 받은 그대로 올리세요. 「홍보」 탭에서 그대로 보여 주고, 원본 내려받기 · 그림으로 공유(카카오톡 등)를 할 수 있습니다." }
+  };
+  function fileListHtml(plan, key) {
+    const c = FL[key], list = plan.itinerary[key] || [];
+    return `<div class="spread" style="margin-bottom:8px"><h2 style="margin:0">${c.h}</h2><button class="btn primary" data-fl-add="${key}">${icon("plus", "ic-14")} 올리기</button></div>
+      <p class="muted" style="font-size:13px;margin-top:0">${c.help}</p>
+      <div class="tbl-wrap" style="margin-bottom:18px"><table class="tbl"><thead><tr><th>제목</th>${key === "proofs" ? "<th>종류</th><th>발행일</th>" : "<th>설명</th>"}<th>파일</th><th></th></tr></thead>
+        <tbody>${list.map((d, i) => `<tr><td><b>${esc(d.title || "")}</b></td>${key === "proofs" ? `<td>${esc(d.kind || "")}</td><td class="small">${esc(d.issued_on || "")}</td>` : `<td class="small">${esc(d.caption || "")}</td>`}
+          <td class="small">${esc(d.file_name || "")}</td><td><button class="btn sm" data-fl-edit="${key}:${i}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="5" class="muted">아직 없습니다</td></tr>`}</tbody></table></div>`;
+  }
+  function wireFileList(box, plan, key) {
+    const c = FL[key], list = plan.itinerary[key] || [];
+    const edit = i => {
+      const d = i == null ? { issued_on: new Date().toISOString().slice(0, 10) } : Object.assign({}, list[i]);
+      const md = Shell.modal(`<h3>${c.h}${i == null ? " 올리기" : ""}</h3><form class="form" id="flf">
+        <label class="full">제목<input class="inp" name="title" value="${esc(d.title || "")}" required maxlength="80" placeholder="${key === "proofs" ? "세금계산서 (단체 여행경비)" : "북해도 온천 3박 4일 일정 어필"}"></label>
+        ${key === "proofs" ? `<label>종류<select class="inp" name="kind">${PromoView.PROOF_KINDS.map(k => `<option ${d.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+          <label>발행일<input class="inp" type="date" name="issued_on" value="${esc(d.issued_on || "")}"></label>
+          <label class="full">메모 (고객에게 보임)<input class="inp" name="note" value="${esc(d.note || "")}" maxlength="80" placeholder="공급가액 · 사업자 이름 등"></label>`
+        : `<label class="full">설명 (고객에게 보임)<input class="inp" name="caption" value="${esc(d.caption || "")}" maxlength="120"></label>`}
+        <label class="full">파일 (PDF · 그림, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)}` : ""}<input class="inp" type="file" name="upload" accept="${c.accept}" ${d.file || d.url ? "" : "required"}></label>
+        <div class="full row-actions"><button class="btn primary">저장</button>${i != null ? '<button type="button" class="btn danger" id="fldel">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
+          <span class="muted" id="flmsg" style="font-size:13px"></span></div></form>`, true);
+      const save = async arr => { const it = Object.assign({}, plan.itinerary, { [key]: arr }); await Store.savePlan(plan.id, { itinerary: it }); plan.itinerary = it; };
+      md.querySelector("#flf").onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target), o = Object.fromEntries(f), up = f.get("upload");
+        const out = Object.assign({}, d, { id: d.id || key + "-" + Date.now().toString(36), title: o.title.trim() });
+        if (key === "proofs") Object.assign(out, { kind: o.kind, issued_on: o.issued_on, note: o.note.trim() }); else out.caption = o.caption.trim();
+        try {
+          if (up && up.size) { md.querySelector("#flmsg").textContent = "파일 올리는 중…"; out.file = await Store.uploadFile(plan.id, up, c.folder); out.file_name = up.name; }
+          Object.keys(out).forEach(k => { if (out[k] === "") delete out[k]; });
+          const arr = list.slice(); if (i == null) arr.push(out); else arr[i] = out;
+          await save(arr); Shell.closeModal(); Shell.toast("저장했습니다"); App.refresh();
+        } catch (err) { md.querySelector("#flmsg").textContent = err.message; }
+      };
+      const del = md.querySelector("#fldel");
+      if (del) del.onclick = async () => {
+        if (!confirm(`「${d.title}」을 목록에서 지울까요?`)) return;
+        try { await save(list.filter((_, k) => k !== i)); Shell.closeModal(); App.refresh(); } catch (err) { Shell.toast(err.message); }
+      };
+    };
+    box.querySelectorAll(`[data-fl-add="${key}"]`).forEach(b => b.onclick = () => edit(null));
+    box.querySelectorAll("[data-fl-edit]").forEach(b => { const [k, i] = b.dataset.flEdit.split(":"); if (k === key) b.onclick = () => edit(+i); });
   }
 
   /* ---------- 일정 자료 ---------- */

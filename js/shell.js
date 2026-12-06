@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261208v6";
+window.SiteVersion = "20261209v17";
 
 window.Shell = (function () {
   const ICONS = {
@@ -60,6 +60,8 @@ window.Shell = (function () {
     external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     locate: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>',
     hotspring: '<path d="M4 20h16M7 16c0-2 2-2 2-4s-2-2-2-4M12 16c0-2 2-2 2-4s-2-2-2-4M17 16c0-2 2-2 2-4s-2-2-2-4"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    pin: '<path d="M12 17v5"/><path d="M9 3h6l-1 7 4 4H6l4-4-1-7z"/>',
     flag: '<path d="M4 22V4M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1"/>'
   };
   function icon(name, cls) {
@@ -89,6 +91,19 @@ window.Shell = (function () {
    * 뼈대를 그린다.
    * @param {object} o { rail:[{id,icon,label}], railFoot: () => html, onRail(id), bare: 레일 · 패널 없이 (고객 공유 화면), settingsExtra: () => html }
    */
+  /* 긴 글 줄임: 5줄을 넘으면 … 으로 줄이고, 누르면 원문 전체 · 다시 누르면 접기.
+     ck(text) 를 class 에 붙인다 — 펼친 글은 기억해 두어 화면을 다시 그려도(30초마다 등) 펼친 채로 */
+  const CLAMP_OPEN = new Set();
+  const ck = text => " clamp5" + (CLAMP_OPEN.has(String(text).trim()) ? " open" : "");
+  document.addEventListener("click", e => {
+    const c = e.target.closest(".clamp5"); if (!c) return;
+    const open = c.classList.contains("open");
+    if (!open && c.scrollHeight <= c.clientHeight + 1) return;   // 줄어들지 않았으면 원래 동작대로
+    e.stopPropagation(); e.preventDefault();
+    c.classList.toggle("open", !open);
+    const key = c.textContent.trim(); if (open) CLAMP_OPEN.delete(key); else CLAMP_OPEN.add(key);
+  }, true);
+
   function mount(o) {
     opts = o;
     app = document.createElement("div");
@@ -169,7 +184,7 @@ window.Shell = (function () {
   function setTabs(tabs, cur, onTab) {
     tabHandler = onTab;
     const bar = app.querySelector(".tabs");
-    bar.innerHTML = (tabs || []).map(t => `<button class="tab ${t.id === cur ? "on" : ""}" data-tab="${t.id}" role="tab">${t.label}</button>`).join("");
+    bar.innerHTML = (tabs || []).map(t => `<button class="tab ${t.id === cur ? "on" : ""} ${t.cls || ""}" data-tab="${t.id}" role="tab">${t.label}</button>`).join("");
     bar.querySelectorAll(".tab").forEach(b => b.onclick = () => tabHandler && tabHandler(b.dataset.tab));
     const on = bar.querySelector(".tab.on");
     // scrollIntoView 는 overflow:hidden 인 바깥 뼈대까지 밀어 버리므로 탭 줄만 직접 민다
@@ -186,12 +201,21 @@ window.Shell = (function () {
     const s = readSettings();
     pop.innerHTML = `
       ${opts.settingsExtra ? opts.settingsExtra() : ""}
+      <div class="row"><span>일정 재생 · 일정마다</span>
+        <span class="seg">${[2, 3, 5, 8].map(v => `<button data-dwell="${v}" class="${(s.dwell || 3) == v ? "on" : ""}">${v}초</button>`).join("")}</span></div>
+      <div class="row"><span>고정 안 하면 지금으로</span>
+        <span class="seg">${[5, 10, 20, 30].map(v => `<button data-snap="${v}" class="${(s.snapBack || 10) == v ? "on" : ""}">${v}초</button>`).join("")}</span></div>
+      <div class="row"><span>상호 표기</span>
+        <span class="seg">${[["ja", "일본어"], ["ko", "한국어"]].map(([v, l]) => `<button data-pl="${v}" class="${(s.placeLang || "ja") === v ? "on" : ""}">${l}</button>`).join("")}</span></div>
       <div class="row"><span>글자 크기</span>
         <span class="seg">${[[0.9, "작게"], [1, "보통"], [1.15, "크게"]].map(([v, l]) => `<button data-fs="${v}" class="${(s.fontScale || 1) == v ? "on" : ""}">${l}</button>`).join("")}</span></div>
       <div class="row" style="display:block"><div style="margin-bottom:6px">테마</div>
         <div class="themes">${THEMES.map(([v, l]) => `<button data-theme="${v}" class="${s.theme === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
       <div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`;
     pop.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => { s.theme = b.dataset.theme; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
+    pop.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { s.placeLang = b.dataset.pl; saveSettings(s); pop.classList.remove("open"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    pop.querySelectorAll("[data-dwell]").forEach(b => b.onclick = () => { s.dwell = +b.dataset.dwell; saveSettings(s); pop.classList.remove("open"); toggleSettings(); });
+    pop.querySelectorAll("[data-snap]").forEach(b => b.onclick = () => { s.snapBack = +b.dataset.snap; saveSettings(s); pop.classList.remove("open"); toggleSettings(); });
     pop.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => { s.fontScale = +b.dataset.fs; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
     if (opts.onSettings) opts.onSettings(pop);
     pop.classList.toggle("open");
@@ -234,18 +258,32 @@ window.Shell = (function () {
   function dayColor(d) { const p = (window.TRIP?.dayPalette || [4, 1, 3, 5])[d - 1] || 4; return { p, fill: `var(--sp${p}-fill)`, ink: `var(--sp${p}-ink)`, mid: `var(--sp${p}-mid)` }; }
   const KIND = { meet: ["flag", "집합"], task: ["check", "수속"], flight: ["plane", "항공"], move: ["car", "이동"], visit: ["camera", "관광"], meal: ["utensils", "식사"], hotel: ["bed", "숙소"], free: ["hotspring", "자유 · 휴식"] };
   function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  /* 구글맵 목적지는 좌표가 아니라 실제 상호명으로 — 현지 상호(일본어 ja)가 있으면 그것, 없으면 한국어 이름.
+     같은 이름이 여러 곳일 수 있어 주소(addr)가 있으면 뒤에 붙인다. 이름 · 주소가 모두 없을 때만 좌표 */
+  /* 상호 표기: 기본은 현지 상호(일본어 ja). 설정에서 「상호 한국어」를 고르면 한국어 이름 */
+  function placeName(p) {
+    if (!p) return "";
+    const ko = (readSettings().placeLang || "ja") === "ko";
+    return ko ? (p.name || p.ja || "") : (p.ja || p.name || "");
+  }
+  function placeQuery(p) {
+    const name = (p.ja || p.name || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    return [name, p.addr].filter(Boolean).join(" ") || `${p.lat},${p.lon}`;
+  }
   function mapsLink(p) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.lat + "," + p.lon)}`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery(p))}`;
   }
 
   /** 전화 링크: 해외에서 누를 때를 위해 국제 번호(+81 · +82)를 쓴다 */
   function telHref(c) { const n = (c.intl || c.tel || "").replace(/[^\d+]/g, ""); return n ? "tel:" + n : null; }
-  function dirLink(p) { return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving`; }
+  /** 전화번호를 모를 때: 구글에서 「일본어 상호 + 주소 電話番号」 검색 (검색 결과 상자에서 바로 전화 연결) */
+  function telSearch(p) { return "https://www.google.com/search?q=" + encodeURIComponent(placeQuery(p) + " 電話番号"); }
+  function dirLink(p) { return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery(p))}&travelmode=driving`; }
   const fmtDate = (iso, withDow) => { if (!iso) return "—"; const d = new Date(iso + "T00:00:00"); const s = `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; return withDow ? s + "(" + "일월화수목금토"[d.getDay()] + ")" : s; };
   const nights = p => Math.round((Date.parse(p.end_date) - Date.parse(p.start_date)) / 86400000);
   const STATUS = { draft: ["작성 중", ""], confirmed: ["확정", "p3"], done: ["종료", ""], cancelled: ["취소", "p5"] };
   function planColor(p) { const c = p.color || 1; return { p: c, fill: `var(--sp${c}-fill)`, ink: `var(--sp${c}-ink)`, mid: `var(--sp${c}-mid)` }; }
 
   return { mount, setRail, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
-    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, isNarrow };
+    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, isNarrow, readSettings, placeName, ck, telSearch };
 })();

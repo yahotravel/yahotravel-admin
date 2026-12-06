@@ -7,8 +7,28 @@
 window.CustomerView = (function () {
   const { esc, icon, fmtDate, nights, planColor, dayColor, telHref } = Shell;
 
+  /* 고객에게 A4 로 나눠 준 안내문(설명회 자료)을 문구 · 순서 그대로 A4 한 장 모양으로 보여 준다 — itinerary.handout
+     { brand, title, meta, sections: [{ h, text | list | table:{head,rows} | cols:[{h,text|list}] }], footer } */
+  function handout(H) {
+    const txt = s => esc(s || "").replace(/\n/g, "<br>");
+    const block = s => `${s.h ? `<h3>${esc(s.h)}</h3>` : ""}
+      ${s.text ? `<p>${txt(s.text)}</p>` : ""}
+      ${s.list ? `<ul>${s.list.map(x => `<li>${txt(x)}</li>`).join("")}</ul>` : ""}
+      ${s.table ? `<table><thead><tr>${s.table.head.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead>
+        <tbody>${s.table.rows.map(r => `<tr>${r.map((x, i) => `<${i ? "td" : "th"}>${txt(x)}</${i ? "td" : "th"}>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
+      ${s.cols ? `<div class="ho-cols">${s.cols.map(cl => `<div>${block(cl)}</div>`).join("")}</div>` : ""}`;
+    return `<div class="ho-wrap"><div class="ho-tools no-print"><span class="muted" style="font-size:13px">나눠 드린 안내문 (A4)</span>
+        <button class="btn sm" onclick="window.print()">${icon("printer", "ic-14")} 인쇄</button></div>
+      <article class="ho-page">
+        <header><div class="ho-brand">${esc(H.brand || "YAHO TRAVEL · 야호트래블")}</div><h1>${esc(H.title || "")}</h1>${H.meta ? `<div class="ho-meta">${txt(H.meta)}</div>` : ""}</header>
+        ${(H.sections || []).map(s => `<section>${block(s)}</section>`).join("")}
+        ${H.footer ? `<footer>${txt(H.footer)}</footer>` : ""}
+      </article></div>`;
+  }
+
   function render(el, plan) {
     const T = plan.itinerary || {}, A = T.appeal || {}, c = planColor(plan);
+    if (T.handout && (T.handout.sections || []).length) { el.innerHTML = handout(T.handout); return; }
     const places = T.places || {};
     const M = T.meeting;
     const contacts = (T.contacts || []).filter(x => !x.tc);
@@ -43,7 +63,7 @@ window.CustomerView = (function () {
         const dc = dayColor(d.d), h = d.hotel ? places[d.hotel] : null;
         return `<div class="d"><div class="dl"><span style="color:${dc.ink};background:${dc.fill};padding:1px 8px;border-radius:999px">${d.d}일차</span><small>${esc((T.dateLabels || [])[d.d - 1] || "")}</small></div>
           <div><div>${esc(d.summary)}</div>
-          <div class="m">${icon("utensils", "ic-14")} 조 ${esc(d.meals[0])} · 중 ${esc(d.meals[1])} · 석 ${esc(d.meals[2])}<br>${icon("bed", "ic-14")} ${h ? esc(h.name) : "귀국"}</div></div></div>`;
+          <div class="m">${icon("utensils", "ic-14")} 조 ${esc(d.meals[0])} · 중 ${esc(d.meals[1])} · 석 ${esc(d.meals[2])}<br>${icon("bed", "ic-14")} ${h ? esc(Shell.placeName(h)) : "귀국"}</div></div></div>`;
       }).join("")}</div>
       <p class="muted" style="font-size:13px">날씨 · 도로 사정에 따라 순서가 바뀔 수 있으며, 현지에서 인솔자가 안내합니다.</p>
 

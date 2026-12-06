@@ -10,7 +10,7 @@ window.Store = (function () {
   const MODE_KEY = "yaho_admin_mode_v1";        // sessionStorage: "demo" 이면 데모
   const DEMO_KEY = "yaho_admin_demo_v1";        // localStorage: 데모에서 고친 내용
   const DEMO_ROLE_KEY = "yaho_admin_demo_role_v1";
-  let sb = null, user = null, profile = null, mode = null;
+  let sb = null, user = null, profile = null, mode = null, myPlans = null;
 
   /* ---------- Supabase 불러오기 ---------- */
   function loadSdk() {
@@ -73,6 +73,11 @@ window.Store = (function () {
     const c = await client();
     const rows = check(await c.from("staff_profiles").select("id, display_name, role, is_active").eq("id", user.id));
     profile = rows[0] || null;
+    myPlans = null;
+    // 직원이 아니면: 참가 고객인지 (plan_members.email = 인증된 로그인 이메일) — 참가한 플랜만 고객용 범위로 받는다
+    if (!profile || !profile.is_active) {
+      try { myPlans = check(await c.rpc("get_my_plans")) || []; } catch (e) { myPlans = []; }
+    }
   }
   async function signIn(email, password) {
     const c = await client();
@@ -83,29 +88,44 @@ window.Store = (function () {
   }
   async function signOut() {
     if (mode === "live") { try { await (await client()).auth.signOut(); } catch (e) { /* 이미 끊김 */ } }
-    user = null; profile = null; mode = null; sessionStorage.removeItem(MODE_KEY);
+    user = null; profile = null; mode = null; myPlans = null; sessionStorage.removeItem(MODE_KEY);
   }
   function startDemo() { sessionStorage.setItem(MODE_KEY, "demo"); mode = "demo"; return state(); }
   function setDemoRole(r) { localStorage.setItem(DEMO_ROLE_KEY, r); }
   function role() {
     if (mode === "demo") return localStorage.getItem(DEMO_ROLE_KEY) || "admin";
-    return profile && profile.is_active ? profile.role : null;
+    if (profile && profile.is_active) return profile.role;
+    return myPlans && myPlans.length ? "customer" : null;
   }
   function state() {
-    return { mode, role: role(), name: mode === "demo" ? "데모" : profile ? profile.display_name : user ? user.email : null, email: user ? user.email : null, isStaffUser: !!profile };
+    return { mode, role: role(), name: mode === "demo" ? "데모" : profile ? profile.display_name : user ? user.email : null, email: user ? user.email : null, isStaffUser: !!profile, isCustomer: role() === "customer" };
   }
   const isOffice = () => ["admin", "staff"].includes(role());
+  const isCustomer = () => role() === "customer";
+
+  /* 고객에게 주는 범위 (DB 함수 get_my_plans · get_shared_plan 과 같은 규칙) — 데모에서 고객 역할로 볼 때 쓴다 */
+  const CUST_KEYS = ["dates", "dateLabels", "dayPalette", "places", "areas", "bbox", "roads", "days", "flights", "meeting", "insurance", "appeal", "handout", "proofs", "promo"];
+  function customerize(p) {
+    const T = p.itinerary || {}, out = {};
+    CUST_KEYS.forEach(k => { if (T[k] !== undefined) out[k] = T[k]; });
+    out.items = (T.items || []).filter(it => it.kind !== "task");
+    out.contacts = (T.contacts || []).filter(c => !c.tc);
+    out.docs = (T.docs || []).filter(d => d.audience === "all");
+    return Object.assign({}, p, { itinerary: out });
+  }
 
   /* ---------- 플랜 ---------- */
   const LIST_COLS = "id, code, title, group_name, start_date, end_date, pax, status, color, pref_codes, muni_codes";
   async function listPlans() {
     let rows;
     if (mode === "demo") rows = demoDb().map(d => d.plan);
+    else if (isCustomer()) rows = myPlans;
     else rows = check(await (await client()).from("plans").select(LIST_COLS));
     return rows.slice().sort((a, b) => b.start_date.localeCompare(a.start_date));
   }
   async function getPlan(id) {
-    if (mode === "demo") { const d = demoOf(id); if (!d) throw new Error("not found"); return d.plan; }
+    if (mode === "demo") { const d = demoOf(id); if (!d) throw new Error("not found"); return isCustomer() ? customerize(d.plan) : d.plan; }
+    if (isCustomer()) { const p = myPlans.find(x => x.id === id); if (!p) throw new Error("not found"); return p; }
     const rows = check(await (await client()).from("plans").select("*").eq("id", id));
     if (!rows[0]) throw new Error("not found");
     return rows[0];
@@ -138,13 +158,15 @@ window.Store = (function () {
   }
 
   /* ---------- 고객 명단 ---------- */
-  const MEMBER_COLS = ["seq", "name_ko", "name_en", "gender", "birth_date", "phone", "emergency_contact", "room_label", "diet_note", "note", "is_leader"];
+  const MEMBER_COLS = ["seq", "email", "name_ko", "name_en", "gender", "birth_date", "phone", "emergency_contact", "room_label", "diet_note", "note", "is_leader"];
   async function members(id) {
     if (mode === "demo") return demoOf(id).members.slice().sort((a, b) => a.seq - b.seq);
     return check(await (await client()).from("plan_members").select("*").eq("plan_id", id).order("seq"));
   }
   async function saveMember(planId, m) {
-    const row = {}; MEMBER_COLS.forEach(k => { row[k] = m[k] === "" ? null : m[k]; });
+    const row = {}; MEMBER_COLS.forEach(k => { row[k] = m[k] === "" || m[k] === undefined ? null : m[k]; });
+    if (row.email) row.email = String(row.email).trim().toLowerCase() || null;
+    row.is_leader = !!row.is_leader;   // DB 는 not null
     if (mode === "demo") {
       const list = demoOf(planId).members;
       let out;
@@ -198,10 +220,11 @@ window.Store = (function () {
   }
 
   /* ---------- 증빙 파일 ---------- */
-  async function uploadFile(planId, file) {
+  // folder: 없으면 관리자 전용 증빙, "field/all" · "field/tc" 는 현장 서류 (고객 · TC 가 읽음)
+  async function uploadFile(planId, file, folder) {
     if (mode === "demo") throw new Error("데모에서는 파일을 올릴 수 없습니다 — 로그인 후 사용하세요");
     const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(-80);
-    const path = `${planId}/${Date.now()}_${safe}`;
+    const path = `${planId}/${folder ? folder + "/" : ""}${Date.now()}_${safe}`;
     check(await (await client()).storage.from("plan-files").upload(path, file, { upsert: false }));
     return path;
   }
@@ -233,7 +256,22 @@ window.Store = (function () {
     const { id, share_token, share_enabled, ...row } = d.plan;
     const exist = check(await c.from("plans").select("id").eq("code", row.code));
     if (exist[0]) throw new Error(`코드 ${row.code} 플랜이 이미 있습니다`);
+    // 데모 증빙 서류(가짜 파일)는 빼고, 이 PC 의 홍보물 원본(data/promo/…)은 저장소에 올려서 붙인다
+    const T = row.itinerary || {}, promo = T.promo || [];
+    delete T.proofs; delete T.promo;
     const p = check(await c.from("plans").insert(row).select("*"))[0];
+    if (promo.length) {
+      const out = [];
+      for (const x of promo) {
+        if (x.file) { out.push(x); continue; }
+        if (!x.url) continue;
+        const blob = await (await fetch(x.url)).blob();
+        const file = await uploadFile(p.id, new File([blob], x.url.split("/").pop(), { type: blob.type || "application/pdf" }), "promo");
+        const { url, ...rest } = x; out.push(Object.assign(rest, { file }));
+      }
+      p.itinerary = Object.assign({}, p.itinerary, { promo: out });
+      check(await c.from("plans").update({ itinerary: p.itinerary }).eq("id", p.id));
+    }
     check(await c.from("plan_finance").insert(Object.assign({ plan_id: p.id, fx: d.finance.fx, price_per_person: d.finance.price_per_person, items: d.finance.items }, d.finance.tiers ? { tiers: d.finance.tiers } : {})));
     return p;
   }
@@ -248,7 +286,7 @@ window.Store = (function () {
     return check(await c.rpc("get_shared_plan", { p_token: token }));
   }
 
-  return { init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, get mode() { return mode; },
+  return { init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
     uploadFile, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };

@@ -4,3 +4,6 @@ _v1/
 tools/roads-cache/
 *.stackdump
 node_modules/
+
+# 홍보물 원본 (데모용 · 견적 금액이 든 것도 있다) — 실제 운영은 plan-files 저장소
+data/promo/

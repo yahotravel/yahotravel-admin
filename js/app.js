@@ -2,30 +2,37 @@
  * @file js/app.js
  * @description 주소(#/...)로 화면을 고르는 라우터와 로그인.
  *   #/plans                       플랜 목록 (레일 1)
- *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · tc · customer(고객)
+ *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · now(지금) · people(고객정보) · schedule(일정) · customer(고객) · sos(긴급)
  *   #/calendar                    달력 (레일 2)
  *   #/map[/<id>]                  지도 (레일 3)
- *   볼 수 있는 탭: admin · staff → 관리자 · TC · 고객 / tc → TC · 고객 / 고객 → share.html 만
+ *   볼 수 있는 플랜: 관리자 · 내부직원 = 전체 / TC = 배정된 플랜 / 고객 = 본인이 참가한 플랜 (DB 권한이 판단)
+ *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 지금 · 고객정보 · 일정 · 고객 · 긴급 / 고객 = 지금 · 고객 · 긴급
  */
 window.App = (function () {
   const { esc, icon } = Shell;
-  const TABS = { admin: "관리자", tc: "TC", customer: "고객" };
+  const TABS = { admin: "관리자", now: "지금", people: "고객정보", schedule: "일정", customer: "고객", promo: "홍보", sos: "긴급" };
   const GOOGLE_G = '<svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true" style="background:#fff;border-radius:50%;padding:1px"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
-  const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)" };
+  const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)", customer: "고객" };
   let planCache = {}, dispose = null, seq = 0;
 
-  function tabsFor(role) { return ["admin", "staff"].includes(role) ? ["admin", "tc", "customer"] : role === "tc" ? ["tc", "customer"] : []; }
+  function tabsFor(role) {
+    if (["admin", "staff"].includes(role)) return ["admin", "now", "people", "schedule", "customer", "promo", "sos"];
+    if (role === "tc") return ["now", "people", "schedule", "customer", "promo", "sos"];
+    if (role === "customer") return ["now", "customer", "promo", "sos"];
+    return [];
+  }
+  const OLD_TC = { now: "now", schedule: "schedule", people: "people", sos: "sos" };   // 예전 주소 #/plans/<id>/tc/<sub>
 
   function railFoot() {
     const s = Store.state();
     if (!s.mode) return `<a class="rail-btn" href="#/login" title="로그인" aria-label="로그인">${icon("log-in")}</a>`;
-    return `<div class="who" title="${esc(s.name || "")} · ${ROLE_LABEL[s.role] || ""}">${esc((s.name || "").slice(0, 6))}<br>${s.mode === "demo" ? "데모" : esc(s.role || "")}</div>
+    return `<div class="who" title="${esc(s.name || "")} · ${ROLE_LABEL[s.role] || ""}">${esc((s.name || "").slice(0, 6))}<br>${s.mode === "demo" ? "데모" : esc(ROLE_LABEL[s.role] || s.role || "")}</div>
       <button class="rail-btn" data-app="logout" title="${s.mode === "demo" ? "데모 끝내기" : "로그아웃"}" aria-label="로그아웃">${icon("log-out")}</button>`;
   }
   function settingsExtra() {
     if (Store.mode !== "demo") return "";
     const r = Store.role();
-    return `<div class="row"><span>데모 역할</span><span class="seg">${[["admin", "관리자"], ["tc", "TC"]].map(([v, l]) => `<button data-role="${v}" class="${r === v ? "on" : ""}">${l}</button>`).join("")}</span></div>`;
+    return `<div class="row"><span>데모 역할</span><span class="seg">${[["admin", "관리자"], ["tc", "TC"], ["customer", "고객"]].map(([v, l]) => `<button data-role="${v}" class="${r === v ? "on" : ""}">${l}</button>`).join("")}</span></div>`;
   }
 
   async function start() {
@@ -54,7 +61,6 @@ window.App = (function () {
     document.querySelector(".content").scrollTop = 0;
     const s = Store.state();
     if (!s.mode || parts[0] === "login") return login(el);
-    if (s.mode === "live" && !s.isStaffUser) return noStaff(el, s);
     if (s.mode === "live" && !tabsFor(s.role).length) return noStaff(el, s);
     const top = parts[0] || "plans";
     Shell.setRail(top);
@@ -71,36 +77,44 @@ window.App = (function () {
   }
 
   async function plan(el, [id, tab, sub, ...rest], my) {
+    if (tab === "tc") { location.replace(`#/plans/${id}/${OLD_TC[sub] || "now"}`); return; }
     if (!planCache[id]) planCache[id] = await Store.getPlan(id);
     if (my !== seq) return;
     const p = planCache[id];
     window.TRIP = Object.assign({}, p.itinerary, { _prefs: p.pref_codes, _code: p.code, title: p.title });
     const allowed = tabsFor(Store.role());
-    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${allowed[0]}`); return; }
+    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${Store.isOffice() ? "admin" : "now"}`); return; }
     Shell.setTitle(p.title);
-    Shell.setTabs(allowed.map(t => ({ id: t, label: TABS[t] })), tab, t => { location.hash = `#/plans/${id}/${t}`; });
+    Shell.setTabs(allowed.map(t => ({ id: t, label: TABS[t], cls: t === "sos" ? "sos" : "" })), tab, t => { location.hash = `#/plans/${id}/${t}`; });
     const list = await Store.listPlans();
-    Shell.setPanel("플랜", `<a class="nav-item" href="#/plans">${icon("chevron-left", "ic-14")} 플랜 목록</a>
-      <div class="panel-sec">이 플랜</div>
-      <div style="padding:0 10px;font-size:13px;line-height:1.7">${Shell.fmtDate(p.start_date, true)} ~ ${Shell.fmtDate(p.end_date, true)}<br>${p.pax}명${p.group_name ? " · " + esc(p.group_name) : ""}<br>
-        <a href="#/map/${p.id}">${icon("map", "ic-14")} 지도에서 보기</a></div>` + Overview.panelList(list, id));
+    // 왼쪽 목록에서 지금 보는 플랜은 테두리로 강조 (따로 「이 플랜」 칸은 두지 않는다)
+    Shell.setPanel("플랜", `<a class="nav-item" href="#/plans">${icon("chevron-left", "ic-14")} 플랜 목록</a>` + Overview.panelList(list, id));
+    const onItem = document.querySelector(".nav-item.cur"); if (onItem) onItem.scrollIntoView({ block: "nearest" });
     if (tab === "admin") return AdminView.render(el, p, sub, rest);
-    if (tab === "tc") { dispose = await TcView.render(el, p, sub); return; }
-    if (tab === "customer") {
+    if (tab === "promo") return PromoView.render(el, p);
+    if (tab === "customer" && Store.isCustomer()) { el.innerHTML = `<div id="proofs"></div><div id="cust"></div>`; custWithProofs(el, p); return; }
+    if (tab !== "customer") { dispose = await TcView.render(el, p, tab); return; }
+    {
       const shareUrl = new URL("share.html#" + p.share_token, location.href).href;
-      el.innerHTML = `<div class="preview-bar">${icon("user", "ic-14")} 고객에게 보이는 화면입니다 (로그인 없이 공유 링크로 열림).
-          ${Store.isOffice() ? (p.share_enabled ? `<button class="btn sm" id="cp">${icon("copy", "ic-14")} 공유 주소 복사</button>` : `<span class="badge p5">공유 꺼짐</span> <a href="#/plans/${id}/admin/summary">관리자 › 요약에서 켜기</a>`) : ""}</div><div id="cust"></div>`;
-      CustomerView.render(el.querySelector("#cust"), p);
+      el.innerHTML = `<div class="preview-bar">${icon("user", "ic-14")} 고객에게 보이는 화면입니다 (참가 고객 로그인 · 공유 링크).
+          ${Store.isOffice() ? (p.share_enabled ? `<button class="btn sm" id="cp">${icon("copy", "ic-14")} 공유 주소 복사</button>` : `<span class="badge p5">공유 꺼짐</span> <a href="#/plans/${id}/admin/summary">관리자 › 요약에서 켜기</a>`) : ""}</div><div id="proofs"></div><div id="cust"></div>`;
+      custWithProofs(el, p);
       const cp = el.querySelector("#cp"); if (cp) cp.onclick = () => Shell.copyText(shareUrl, "고객 공유 주소를 복사했습니다");
     }
   }
 
+  // 고객 탭: 증빙 서류(세금계산서 등 내려받기) → 안내문 / 상품 소개
+  function custWithProofs(el, p) {
+    el.querySelector("#proofs").innerHTML = PromoView.proofsHtml(p); PromoView.wireProofs(el, p);
+    CustomerView.render(el.querySelector("#cust"), p);
+  }
+
   function login(el) {
     Shell.setRail(""); Shell.setTabs([]); Shell.setTitle("로그인");
-    Shell.setPanel("야호트래블", `<div style="padding:8px 10px;font-size:13px" class="muted">직원 · 인솔자 전용입니다. 고객은 받은 공유 링크로 보시면 됩니다.</div>`);
-    el.innerHTML = `<div class="login"><h1>야호트래블 플랜</h1><p class="sub">관리자 · 내부직원 · 인솔자(TC) 로그인</p>
+    Shell.setPanel("야호트래블", `<div style="padding:8px 10px;font-size:13px" class="muted">직원 · 인솔자 · 참가 고객이 로그인합니다. 고객은 신청할 때 알려 주신 이메일의 구글 계정으로 들어오면 본인 여행만 보입니다.</div>`);
+    el.innerHTML = `<div class="login"><h1>야호트래블 플랜</h1><p class="sub">직원 · 인솔자(TC) · 참가 고객 로그인</p>
       <div class="card" style="margin-bottom:12px"><button class="btn primary" id="google" style="width:100%;justify-content:center;padding:10px">${GOOGLE_G} Google 계정으로 로그인</button>
-        <div class="muted" id="gmsg" style="font-size:13px;margin-top:6px">회사에 등록된 직원 · 인솔자 구글 계정으로 들어옵니다.</div></div>
+        <div class="muted" id="gmsg" style="font-size:13px;margin-top:6px">직원 · 인솔자는 회사에 등록된 계정, 고객은 신청 때 알려 주신 이메일의 구글 계정으로 들어옵니다.</div></div>
       <form class="card" id="lf">
         <label class="muted" style="font-size:13px">이메일<input class="inp" type="email" name="email" autocomplete="username" required></label>
         <label class="muted" style="font-size:13px">비밀번호<input class="inp" type="password" name="password" autocomplete="current-password" required></label>
@@ -126,8 +140,9 @@ window.App = (function () {
 
   function noStaff(el, s) {
     Shell.setTitle("권한 없음");
-    el.innerHTML = `<div class="login"><div class="card"><h3>직원으로 등록되지 않은 계정입니다</h3>
-      <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정은 로그인됐지만 직원 목록(staff_profiles)에 없거나 비활성입니다. 관리자에게 등록을 요청하세요.</p>
+    el.innerHTML = `<div class="login"><div class="card"><h3>연결된 여행이 없는 계정입니다</h3>
+      <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정은 로그인됐지만 직원으로 등록돼 있지 않고, 이 이메일로 참가 신청된 여행도 없습니다.<br>
+        고객이시면 신청할 때 알려 주신 이메일 계정으로 다시 로그인하시거나 야호트래블(055-736-6068)에 이메일 등록을 요청하세요.</p>
       <button class="btn" data-app="logout">로그아웃</button></div></div>`;
   }
 

@@ -19,7 +19,7 @@ window.Itin = (function () {
     const hotel = info.hotel ? TRIP.places[info.hotel] : null;
     return `<div class="muted" style="font-size:13px;margin:6px 0 0 4px;display:flex;flex-wrap:wrap;gap:4px 14px">
       <span>${icon("utensils", "ic-14")} 조 ${esc(info.meals[0])} · 중 ${esc(info.meals[1])} · 석 ${esc(info.meals[2])}</span>
-      <span>${icon("bed", "ic-14")} ${hotel ? esc(hotel.name) : "귀국"}</span></div>`;
+      <span>${icon("bed", "ic-14")} ${hotel ? esc(Shell.placeName(hotel)) : "귀국"}</span></div>`;
   }
 
   function day(d, o) {
@@ -34,8 +34,10 @@ window.Itin = (function () {
         else if (toMin(it.s) <= o.now.min) cls += " now";
       } else if (o.now && o.now.d > d) cls += " past";
       const extra = [];
-      if (it.kind === "move" && it.km) extra.push(`약 ${it.km}km · ${Shell.dur(it.min)}${it.via ? " · " + TRIP.places[it.via].name + " 경유" : ""}`);
+      if (it.kind === "move" && it.km) extra.push(`약 ${it.km}km · ${Shell.dur(it.min)}${it.via ? " · " + Shell.placeName(TRIP.places[it.via]) + " 경유" : ""}`);
       const pl = it.place ? TRIP.places[it.place] : null;
+      // 들르는 곳의 상호 (기본 일본어 — 설정 「상호 표기」)
+      if (pl && it.kind !== "move" && !pl.offmap) { const n = Shell.placeName(pl); if (n && n !== it.title) extra.push(n); }
       if (pl && pl.tbd && !cust) extra.push(pl.tbd);
       if (it.note) extra.push(it.note);
       // TC: 장소마다 구글맵 (이동은 길 안내)
@@ -45,11 +47,11 @@ window.Itin = (function () {
         if (tgt && !tgt.offmap) link = `<a class="tl-link" target="_blank" rel="noopener" href="${it.kind === "move" ? Shell.dirLink(tgt) : Shell.mapsLink(tgt)}" title="구글맵">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")}${it.kind === "move" ? "길안내" : "지도"}</a>`;
       }
       return `<li class="${cls}" data-item="${TRIP.items.indexOf(it)}">
-        <span class="time">${it.s}${it.kind === "move" || it.kind === "flight" ? "–" + it.e : ""}</span>
+        <span class="time ${it.kind === "move" || it.kind === "flight" ? "span" : ""}"><span class="ts">${it.s}</span><span class="sep">–</span><span class="te">${it.e}</span></span>
         <span class="pip" style="border-color:${dayColor(d).mid}"></span>
-        <span class="what"><span class="t">${icon(k[0], "ic-14")} ${esc(it.title)}</span>
-          ${!cust && it.est ? ' <span class="badge est" title="원본 자료에 시간이 없어 추정">추정</span>' : ""}
-          ${extra.length ? `<div class="n">${extra.map(esc).join(" · ")}</div>` : ""}</span>${link}</li>`;
+        <span class="what"><span class="t${Shell.ck(it.title)}">${icon(k[0], "ic-14")} ${esc(it.title)}</span>
+
+          ${extra.length ? `<div class="n${Shell.ck(extra.join(" · "))}">${extra.map(esc).join(" · ")}</div>` : ""}</span>${link}</li>`;
     }).join("");
     return `<section data-day="${d}">${dayHead(d)}<ul class="tl">${rows}</ul>${mealsLine(d)}</section>`;
   }
