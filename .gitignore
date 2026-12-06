@@ -1,0 +1,6 @@
+# 실제 원가 · 견적이 든 자료 — 배포(GitHub Pages는 공개)에 절대 올리지 않는다
+data/demo-*.js
+_v1/
+tools/roads-cache/
+*.stackdump
+node_modules/

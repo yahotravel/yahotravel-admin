@@ -1,0 +1,118 @@
+/* css/tokens.css — 원본: WebApp Common GUI tokens.css v0.5.4 (AtlasDesk 사본에서 복사). 값은 그대로 두고 아래 종이·팔레트 토큰만 덧붙였다. */
+/* WebApp Common GUI 토큰 · v0.5.4 (빌드 20261114v2)
+   컴포넌트는 색 값을 직접 쓰지 않고 아래 역할 이름만 쓴다. 뜻과 쓰이는 곳은 design/01-화면.md 의 「색과 테마」「토큰 목록」.
+   - 맨 위 :root            밝은 값이자 기본값
+   - prefers-color-scheme   기기 설정이 어두울 때 (테마를 「시스템」으로 두었을 때)
+   - [data-theme]           이 문서를 보여 주는 뷰어가 붙이는 값. 실제 프로젝트에서는 지워도 된다
+   - [data-skin]            사용자가 전체 설정에서 고른 테마: light 밝게 · dark 어둡게 · gray 스톤 · navy 네이비 */
+:root {
+  --bg: #f5f6f5;
+  --surface: #ffffff;
+  --sunken: #e9eceb;
+  --line: #d5dad7;
+  --fg: #1b1e1d;
+  --muted: #5c6461;
+  --active: #dce1de;
+  --scrim: rgba(20, 24, 22, 0.42);
+  --day-sun: #b3261e;
+  --day-sat: #2456a6;
+
+  --font-body: 'IBM Plex Sans KR', 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'D2Coding', Consolas, monospace;
+
+  --rail-w: 60px;
+  --panel-w: 240px;
+  --header-h: 48px;
+  --content-max: 1640px;
+
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+
+  --t-fast: 0.15s;
+  --t-base: 0.3s;
+  --t-slow: 0.5s;
+
+  --z-header: 60;
+  --z-backdrop: 90;
+  --z-drawer: 95;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141615; --surface: #1c1f1e; --sunken: #0f1110; --line: #303533;
+    --fg: #e8ebe9; --muted: #9aa39f; --active: #2c312f; --scrim: rgba(0, 0, 0, 0.6);
+    --day-sun: #f0958d; --day-sat: #8fb4ef;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141615; --surface: #1c1f1e; --sunken: #0f1110; --line: #303533;
+  --fg: #e8ebe9; --muted: #9aa39f; --active: #2c312f; --scrim: rgba(0, 0, 0, 0.6);
+  --day-sun: #f0958d; --day-sat: #8fb4ef;
+  color-scheme: dark;
+}
+/* 설정에서 고르는 기본 테마 네 가지. 보는 사람의 시스템 설정보다 우선한다. */
+:root[data-skin="light"] {
+  --bg: #f5f6f5; --surface: #ffffff; --sunken: #e9eceb; --line: #d5dad7;
+  --fg: #1b1e1d; --muted: #5c6461; --active: #dce1de; --scrim: rgba(20, 24, 22, 0.42);
+  --day-sun: #b3261e; --day-sat: #2456a6;
+  color-scheme: light;
+}
+:root[data-skin="dark"] {
+  --bg: #141615; --surface: #1c1f1e; --sunken: #0f1110; --line: #303533;
+  --fg: #e8ebe9; --muted: #9aa39f; --active: #2c312f; --scrim: rgba(0, 0, 0, 0.6);
+  --day-sun: #f0958d; --day-sat: #8fb4ef;
+  color-scheme: dark;
+}
+:root[data-skin="gray"] {
+  --bg: #e6e6e6; --surface: #f3f3f3; --sunken: #d6d6d6; --line: #bcbcbc;
+  --fg: #1f1f1f; --muted: #575757; --active: #c8c8c8; --scrim: rgba(0, 0, 0, 0.45);
+  --day-sun: #1f1f1f; --day-sat: #575757;
+  color-scheme: light;
+}
+:root[data-skin="navy"] {
+  --bg: #0f1b2d; --surface: #16263d; --sunken: #0a1322; --line: #2a3d5a;
+  --fg: #e6edf7; --muted: #9db0c9; --active: #233652; --scrim: rgba(0, 0, 0, 0.6);
+  --day-sun: #ff9d94; --day-sat: #9cc4ff;
+  color-scheme: dark;
+}
+:root { --alert: #d32f2f; }
+:root[data-skin="gray"] { --alert: #1f1f1f; }
+
+/* ---------- AtlasDesk가 더하는 토큰 (Common GUI 「화면」의 종이·하이라이트·짚는 색) ---------- */
+:root {
+  --paper: #ffffff;                 /* 문서 본문의 종이: 밝은 테마는 흰색 */
+  --mark: #ffe58a;                  /* 스크립트 하이라이트 면 */
+  --link: #1c5cab;
+  --font-monospace: var(--font-mono);
+  --font-scale: 1;
+  /* 일본 지명 · 출처의 일본 한자(数 · 内 · 国 …)는 맑은 고딕에 없는 글자가 있어 일본어 글꼴과 Noto Sans KR 을 뒤에 둔다.
+     일본어 글꼴이 없는 PC(한국어 Windows 기본 상태)에서는 몇 글자가 네모로 보일 수 있다 — 한국어 이름을 함께 적어 둔다 */
+  --font-body: 'IBM Plex Sans KR', 'Malgun Gothic', '맑은 고딕', 'Yu Gothic UI', 'Yu Gothic', 'Meiryo', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans KR', 'Noto Sans CJK KR', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-skin]) { --paper: var(--surface); --link: #8ab4f8; } }
+:root:is([data-skin="dark"], [data-skin="navy"]) { --paper: var(--surface); --link: #8ab4f8; }
+:root {
+  --sp1-d: #5B1F0B; --sp1-m: #E44D1B; --sp1-l: #F4B8A4;
+  --sp2-d: #375B0B; --sp2-m: #8AE41B; --sp2-l: #D0F4A4;
+  --sp3-d: #0B5B3F; --sp3-m: #1BE49E; --sp3-l: #A4F4D8;
+  --sp4-d: #0B175B; --sp4-m: #1B39E4; --sp4-l: #A4B0F4;
+  --sp5-d: #5B0B57; --sp5-m: #E41BDA; --sp5-l: #F4A4F0;
+
+  /* ---------- 역할: 밝은 테마 ---------- */
+  --sp1-fill: var(--sp1-l); --sp1-ink: var(--sp1-d); --sp1-mid: var(--sp1-m);
+  --sp2-fill: var(--sp2-l); --sp2-ink: var(--sp2-d); --sp2-mid: var(--sp2-m);
+  --sp3-fill: var(--sp3-l); --sp3-ink: var(--sp3-d); --sp3-mid: var(--sp3-m);
+  --sp4-fill: var(--sp4-l); --sp4-ink: var(--sp4-d); --sp4-mid: var(--sp4-m);
+  --sp5-fill: var(--sp5-l); --sp5-ink: var(--sp5-d); --sp5-mid: var(--sp5-m);
+}
+/* ---------- 역할: 어두운 테마 (면과 글자를 바꾼다) ---------- */
+:root[data-skin="dark"],
+:root[data-skin="navy"] {
+  --sp1-fill: var(--sp1-d); --sp1-ink: var(--sp1-l);
+  --sp2-fill: var(--sp2-d); --sp2-ink: var(--sp2-l);
+  --sp3-fill: var(--sp3-d); --sp3-ink: var(--sp3-l);
+  --sp4-fill: var(--sp4-d); --sp4-ink: var(--sp4-l);
+  --sp5-fill: var(--sp5-d); --sp5-ink: var(--sp5-l);
+}

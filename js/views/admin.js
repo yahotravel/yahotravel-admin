@@ -1,0 +1,310 @@
+/**
+ * @file js/views/admin.js
+ * @description 관리자 화면 (admin · staff). 비용 정보와 서류가 있는 화면이라 넓은 화면을 기준으로 만든다.
+ *   하위 화면: 요약 | 비용 | 명단 | 입금 | 서류 | 일정 자료
+ */
+window.AdminView = (function () {
+  const { esc, icon, won, yen, num, fmtDate, STATUS, planColor } = Shell;
+  const SUBS = [["summary", "home", "요약"], ["budget", "wallet", "비용"], ["members", "users", "명단"], ["payments", "check", "입금"], ["docs", "file-text", "서류"], ["data", "edit", "일정 자료"]];
+  const ST = { receipt: ["결제 완료", "p3"], booked: ["예약 · 현장 결제", "p1"], onsite: ["현장 정산 예정", ""], unverified: ["증빙 없음", "p5"] };
+
+  function subnav(plan, cur) {
+    return `<nav class="subnav">${SUBS.map(([id, ic, l]) => `<a href="#/plans/${plan.id}/admin/${id}" class="${id === cur ? "on" : ""}">${icon(ic, "ic-14")}${l}</a>`).join("")}</nav>`;
+  }
+
+  /* ---------- 계산 ---------- */
+  function calc(plan, fin) {
+    const fx = +fin.fx || 9;
+    const krw = it => it.cur === "JPY" ? (v => v == null ? null : v * fx) : (v => v);
+    const rows = (fin.items || []).map(it => {
+      const k = krw(it), est = k(it.est), act = k(it.act), fore = act != null ? act : est;
+      return { ...it, estW: est, actW: act, foreW: fore };
+    });
+    const sum = f => rows.reduce((s, r) => s + (r[f] || 0), 0);
+    // 팀별 요금(fin.tiers)이 있으면 그 합, 없으면 1인 판매가 × 인원
+    const revenue = (fin.tiers || []).length ? fin.tiers.reduce((s, t) => s + (t.price || 0) * (t.pax || 0), 0) : (fin.price_per_person || 0) * (plan.pax || 0);
+    const estCost = sum("estW"), foreCost = sum("foreW");
+    return { fx, rows, revenue, estCost, foreCost, estProfit: revenue - estCost, foreProfit: revenue - foreCost };
+  }
+  function priceText(plan, fin) {
+    return (fin.tiers || []).length ? fin.tiers.map(t => `${esc(t.label)} ${won(t.price)} × ${t.pax}명`).join(" + ") : `${won(fin.price_per_person)} × ${plan.pax}명`;
+  }
+
+  async function render(el, plan, sub, rest) {
+    if (sub === "doc") return Docs.render(el, plan, rest);
+    sub = SUBS.some(s => s[0] === sub) ? sub : "summary";
+    el.innerHTML = subnav(plan, sub) + `<div id="sub" class="muted">불러오는 중…</div>`;
+    const box = el.querySelector("#sub");
+    try {
+      if (sub === "summary") await summary(box, plan);
+      else if (sub === "budget") await budget(box, plan);
+      else if (sub === "members") await members(box, plan);
+      else if (sub === "payments") await payments(box, plan);
+      else if (sub === "docs") await docs(box, plan);
+      else if (sub === "data") data(box, plan);
+      box.classList.remove("muted");
+    } catch (e) { box.innerHTML = `<div class="note-box warn">불러오지 못했습니다: ${esc(e.message)}</div>`; }
+  }
+
+  /* ---------- 요약 ---------- */
+  async function summary(box, plan) {
+    const [fin, mem, pays] = await Promise.all([Store.getFinance(plan.id), Store.members(plan.id), Store.payments(plan.id)]);
+    const C = calc(plan, fin), T = plan.itinerary;
+    const paid = pays.reduce((s, p) => s + p.amount, 0);
+    const shareUrl = new URL("share.html#" + plan.share_token, location.href).href;
+    let staff = [], assigned = [];
+    try { [staff, assigned] = await Promise.all([Store.staffList(), Store.assignments(plan.id)]); } catch (e) { /* 권한 없음 */ }
+    const tcs = staff.filter(s => s.is_active);
+    box.innerHTML = `
+      <div class="grid g4">
+        <div class="card kpi"><div class="label">판매 총액</div><div class="value">${won(C.revenue)}</div><div class="note">${priceText(plan, fin)}</div></div>
+        <div class="card kpi"><div class="label">원가 (실제 · 예측)</div><div class="value">${won(C.foreCost)}</div><div class="note">견적 ${won(C.estCost)} · 100엔 = ${num(C.fx * 100)}원</div></div>
+        <div class="card kpi"><div class="label">예상 수익</div><div class="value">${won(C.foreProfit)}</div><div class="note">${C.revenue ? (C.foreProfit / C.revenue * 100).toFixed(1) : 0}% · 견적 ${won(C.estProfit)}</div></div>
+        <div class="card kpi"><div class="label">입금</div><div class="value">${won(paid)}</div><div class="note">미수 ${won(C.revenue - paid)} · 명단 ${mem.length}/${plan.pax}명</div></div>
+      </div>
+      <h2>출발 전 확인 필요</h2>
+      ${(T.checks || []).map(c => `<div class="note-box ${c.level}">${c.level === "warn" ? icon("alert", "ic-14") + " " : ""}${esc(c.text)}</div>`).join("") || '<div class="muted">없음</div>'}
+      <div class="grid g2" style="margin-top:18px">
+        <div class="card"><h3>${icon("link", "ic-14")} 고객 공유 링크</h3>
+          <p class="muted" style="font-size:13px;margin:0 0 8px">로그인 없이 이 주소로 고객 화면만 열립니다. 원가 · 명단 · TC 연락처는 보이지 않습니다.</p>
+          <div class="row-actions">
+            <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="share-on" ${plan.share_enabled ? "checked" : ""}> 공유 켜기</label>
+            <button class="btn sm" id="share-copy" ${plan.share_enabled ? "" : "disabled"}>${icon("copy", "ic-14")} 주소 복사</button>
+            <a class="btn sm" href="${shareUrl}" target="_blank" rel="noopener">${icon("external", "ic-14")} 열어 보기</a>
+            <button class="btn sm danger" id="share-rotate" title="예전 주소는 더 이상 열리지 않습니다">새 주소로 바꾸기</button></div></div>
+        <div class="card"><h3>${icon("users", "ic-14")} TC 배정</h3>
+          <p class="muted" style="font-size:13px;margin:0 0 8px">배정된 TC만 이 플랜의 TC · 고객 화면과 고객 명단(여권 제외)을 봅니다.</p>
+          ${tcs.length ? tcs.map(s => `<label style="display:flex;gap:8px;align-items:center;font-size:14px;padding:3px 0"><input type="checkbox" data-assign="${s.id}" ${assigned.includes(s.id) ? "checked" : ""}> ${esc(s.display_name)} <span class="badge">${s.role}</span></label>`).join("") : '<div class="muted" style="font-size:13px">직원 목록을 볼 수 없습니다</div>'}
+        </div>
+      </div>
+      <h2>플랜 정보</h2>
+      <div class="card"><form class="form" id="pf">
+        <label class="full">상품명<input class="inp" name="title" value="${esc(plan.title)}" maxlength="120"></label>
+        <label>단체명<input class="inp" name="group_name" value="${esc(plan.group_name || "")}"></label>
+        <label>인원<input class="inp" type="number" name="pax" value="${plan.pax}" min="0"></label>
+        <label>상태<select class="inp" name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${plan.status === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
+        <label>색<select class="inp" name="color">${[1, 2, 3, 4, 5].map(c => `<option value="${c}" ${plan.color === c ? "selected" : ""}>색 ${c}</option>`).join("")}</select></label>
+        <label>방문 도도부현 코드<input class="inp" name="pref_codes" value="${esc((plan.pref_codes || []).join(","))}" placeholder="01,13"></label>
+        <label>방문 시정촌 코드<input class="inp" name="muni_codes" value="${esc((plan.muni_codes || []).join(","))}" placeholder="01230,01584"></label>
+        <div class="full"><button class="btn primary">저장</button></div></form></div>`;
+
+    box.querySelector("#share-on").onchange = async e => { try { plan.share_enabled = e.target.checked; await Store.savePlan(plan.id, { share_enabled: plan.share_enabled }); box.querySelector("#share-copy").disabled = !plan.share_enabled; Shell.toast(plan.share_enabled ? "공유를 켰습니다" : "공유를 껐습니다 — 링크가 열리지 않습니다"); } catch (err) { Shell.toast(err.message); } };
+    box.querySelector("#share-copy").onclick = () => Shell.copyText(shareUrl, "고객 공유 주소를 복사했습니다");
+    box.querySelector("#share-rotate").onclick = async () => { try { plan.share_token = await Store.rotateShare(plan.id); Shell.toast("새 주소로 바꿨습니다"); summary(box, plan); } catch (err) { Shell.toast(err.message); } };
+    box.querySelectorAll("[data-assign]").forEach(c => c.onchange = async () => { try { await Store.setAssignment(plan.id, c.dataset.assign, c.checked); Shell.toast("배정을 바꿨습니다"); } catch (err) { Shell.toast(err.message); c.checked = !c.checked; } });
+    box.querySelector("#pf").onsubmit = async e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const arr = s => s.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
+      try {
+        Object.assign(plan, await Store.savePlan(plan.id, { title: f.title, group_name: f.group_name || null, pax: +f.pax, status: f.status, color: +f.color, pref_codes: arr(f.pref_codes), muni_codes: arr(f.muni_codes) }));
+        Shell.toast("저장했습니다"); App.refresh();
+      } catch (err) { Shell.toast(err.message); }
+    };
+  }
+
+  /* ---------- 비용 ---------- */
+  async function budget(box, plan) {
+    const fin = await Store.getFinance(plan.id);
+    const draw = () => {
+      const C = calc(plan, fin);
+      const cats = [...new Set(C.rows.map(r => r.cat))];
+      box.innerHTML = `
+        <div class="spread" style="margin-bottom:10px"><div class="row-actions">
+          <label class="muted" style="font-size:13px">환율 (원/1엔) <input class="inp" id="fx" type="number" step="0.01" value="${fin.fx}" style="width:90px"></label>
+          ${(fin.tiers || []).length ? fin.tiers.map((t, i) => `<label class="muted" style="font-size:13px">${esc(t.label)} 1인 <input class="inp" data-tier="${i}" type="number" step="1000" value="${t.price}" style="width:120px"> × ${t.pax}명</label>`).join("")
+            : `<label class="muted" style="font-size:13px">1인 판매가 <input class="inp" id="price" type="number" step="1000" value="${fin.price_per_person}" style="width:130px"></label>`}</div>
+          <div class="row-actions"><button class="btn" id="add">${icon("plus", "ic-14")} 항목</button><button class="btn primary" id="save">저장</button></div></div>
+        <div class="tbl-wrap"><table class="tbl">
+          <thead><tr><th>항목</th><th>상태</th><th class="num">견적</th><th class="num">실제 · 예약</th><th class="num">원화 (예측)</th><th class="num">차이</th><th>업체 · 인보이스 · 증빙</th><th></th></tr></thead>
+          <tbody>${cats.map(cat => `<tr class="cat"><td colspan="8">${esc(cat)}</td></tr>` + C.rows.map((r, i) => r.cat !== cat ? "" : `<tr>
+            <td>${esc(r.name)}<div class="small">${esc(r.basis || "")}</div></td>
+            <td><span class="badge ${(ST[r.status] || ["", ""])[1]}">${(ST[r.status] || [r.status])[0]}</span></td>
+            <td class="num">${r.cur === "JPY" ? yen(r.est) : won(r.est)}</td>
+            <td class="num">${r.act == null ? '<span class="muted">—</span>' : r.cur === "JPY" ? yen(r.act) : won(r.act)}</td>
+            <td class="num">${won(r.foreW)}</td>
+            <td class="num ${r.actW == null ? "" : r.actW < r.estW ? "down" : r.actW > r.estW ? "up" : ""}">${r.actW == null ? "" : (r.actW - r.estW > 0 ? "+" : "") + num(r.actW - r.estW)}</td>
+            <td class="small">${esc([r.vendor, r.invoice_no, r.paid_on ? "결제 " + r.paid_on : "", r.evidence].filter(Boolean).join(" · "))}
+              ${r.file_path ? `<a href="#" data-file="${esc(r.file_path)}">${icon("file-text", "ic-14")} 증빙</a>` : ""}</td>
+            <td><button class="btn sm" data-edit="${C.rows.indexOf(r)}">${icon("edit", "ic-14")}</button></td></tr>`).join("")).join("")}
+            <tr class="sum"><td colspan="2">합계</td><td class="num">${won(C.estCost)}</td><td></td><td class="num">${won(C.foreCost)}</td><td class="num">${num(C.foreCost - C.estCost)}</td><td colspan="2"></td></tr>
+            <tr><td colspan="4">판매 ${priceText(plan, fin)}</td><td class="num"><b>${won(C.revenue)}</b></td><td colspan="3"></td></tr>
+            <tr class="sum"><td colspan="4">예상 수익</td><td class="num">${won(C.foreProfit)}</td><td class="num">${C.revenue ? (C.foreProfit / C.revenue * 100).toFixed(1) + "%" : ""}</td><td colspan="2" class="small">견적 기준 ${won(C.estProfit)}</td></tr>
+          </tbody></table></div>
+        <p class="muted" style="font-size:13px">실제 금액이 없는 항목은 견적값으로 예측합니다. 엔화 항목은 위 환율로 원화 환산합니다.</p>`;
+      box.querySelector("#fx").onchange = e => { fin.fx = +e.target.value || fin.fx; draw(); };
+      const pr = box.querySelector("#price"); if (pr) pr.onchange = e => { fin.price_per_person = +e.target.value || 0; draw(); };
+      box.querySelectorAll("[data-tier]").forEach(inp => inp.onchange = e => { fin.tiers[+inp.dataset.tier].price = +e.target.value || 0; draw(); });
+      box.querySelector("#save").onclick = async () => { try { await Store.saveFinance(plan.id, fin); Shell.toast("저장했습니다"); } catch (err) { Shell.toast(err.message); } };
+      box.querySelector("#add").onclick = () => editItem(-1);
+      box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editItem(+b.dataset.edit));
+      box.querySelectorAll("[data-file]").forEach(a => a.onclick = async e => { e.preventDefault(); try { const u = await Store.fileUrl(a.dataset.file); if (u) window.open(u, "_blank", "noopener"); } catch (err) { Shell.toast(err.message); } });
+    };
+    function editItem(i) {
+      const it = i >= 0 ? fin.items[i] : { cat: "기타", name: "", cur: "KRW", est: 0, act: null, status: "unverified" };
+      const m = Shell.modal(`<h3>${i >= 0 ? "비용 항목 고치기" : "비용 항목 추가"}</h3><form class="form" id="it">
+        <label>분류<input class="inp" name="cat" value="${esc(it.cat)}"></label>
+        <label>통화<select class="inp" name="cur"><option ${it.cur === "KRW" ? "selected" : ""}>KRW</option><option ${it.cur === "JPY" ? "selected" : ""}>JPY</option></select></label>
+        <label class="full">항목<input class="inp" name="name" value="${esc(it.name)}" required></label>
+        <label>견적<input class="inp" type="number" name="est" value="${it.est ?? ""}"></label>
+        <label>실제 · 예약 (없으면 비움)<input class="inp" type="number" name="act" value="${it.act ?? ""}"></label>
+        <label>상태<select class="inp" name="status">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${it.status === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
+        <label>업체<input class="inp" name="vendor" value="${esc(it.vendor || "")}"></label>
+        <label>인보이스 번호<input class="inp" name="invoice_no" value="${esc(it.invoice_no || "")}"></label>
+        <label>결제일<input class="inp" type="date" name="paid_on" value="${it.paid_on || ""}"></label>
+        <label class="full">근거 · 메모<input class="inp" name="basis" value="${esc(it.basis || "")}"></label>
+        <label class="full">증빙 파일 (PDF · 사진, 10MB까지)<input class="inp" type="file" name="file" accept=".pdf,image/*"></label>
+        <div class="full row-actions"><button class="btn primary">적용</button>${i >= 0 ? '<button type="button" class="btn danger" id="del">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
+          <span class="muted" style="font-size:12px">적용 후 위 「저장」을 눌러야 저장됩니다</span></div></form>`, true);
+      m.querySelector("#it").onsubmit = async e => {
+        e.preventDefault();
+        const f = new FormData(e.target), o = Object.fromEntries(f);
+        const file = f.get("file");
+        const next = { ...it, cat: o.cat, cur: o.cur, name: o.name, est: o.est === "" ? 0 : +o.est, act: o.act === "" ? null : +o.act, status: o.status, vendor: o.vendor, invoice_no: o.invoice_no, paid_on: o.paid_on || null, basis: o.basis };
+        if (file && file.size) {
+          try { next.file_path = await Store.uploadFile(plan.id, file); } catch (err) { return Shell.toast(err.message); }
+        }
+        if (i >= 0) fin.items[i] = next; else fin.items.push(next);
+        Shell.closeModal(); draw();
+      };
+      const del = m.querySelector("#del"); if (del) del.onclick = () => { fin.items.splice(i, 1); Shell.closeModal(); draw(); };
+    }
+    draw();
+  }
+
+  /* ---------- 명단 ---------- */
+  async function members(box, plan) {
+    const list = await Store.members(plan.id);
+    const sec = await Store.secrets(plan.id, list.map(m => m.id));
+    box.innerHTML = `
+      <div class="spread" style="margin-bottom:10px"><div class="muted" style="font-size:13px">${list.length}/${plan.pax}명 · 여권번호는 관리자만 봅니다 (TC 화면에는 이름 · 전화 · 객실 · 식이만)</div>
+        <div class="row-actions"><button class="btn" id="paste">${icon("upload", "ic-14")} 표에서 붙여넣기</button><button class="btn primary" id="add">${icon("plus", "ic-14")} 고객 추가</button></div></div>
+      ${Store.mode === "demo" ? '<div class="note-box">데모 자료는 가짜 이름입니다. 로그인 후 실제 명단을 입력하세요.</div>' : ""}
+      <div class="tbl-wrap"><table class="tbl people">
+        <thead><tr><th>#</th><th>이름</th><th>영문 (여권)</th><th>성별</th><th>생년월일</th><th>전화</th><th>여권번호 · 만료</th><th>객실</th><th>식이 · 메모</th><th></th></tr></thead>
+        <tbody>${list.map(m => `<tr><td>${m.seq}</td><td class="nm">${esc(m.name_ko)}${m.is_leader ? ' <span class="badge p1">대표</span>' : ""}</td><td>${esc(m.name_en || "")}</td>
+          <td>${m.gender === "M" ? "남" : m.gender === "F" ? "여" : ""}</td><td>${m.birth_date || ""}</td><td>${esc(m.phone || "")}</td>
+          <td>${sec[m.id] ? esc(sec[m.id].passport_no || "") + (sec[m.id].passport_expiry ? ` <span class="small">~${sec[m.id].passport_expiry}</span>` : "") : '<span class="muted">—</span>'}</td>
+          <td>${esc(m.room_label || "")}</td><td class="small">${esc([m.diet_note, m.note].filter(Boolean).join(" · "))}</td>
+          <td><button class="btn sm" data-edit="${m.id}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="10" class="muted">아직 명단이 없습니다</td></tr>`}</tbody></table></div>`;
+    const edit = m => {
+      m = m || { seq: list.length + 1 };
+      const s = sec[m.id] || {};
+      const md = Shell.modal(`<h3>${m.id ? "고객 정보" : "고객 추가"}</h3><form class="form" id="mf">
+        <label>순번<input class="inp" type="number" name="seq" value="${m.seq || ""}"></label>
+        <label>단체 대표 (총무)<select class="inp" name="is_leader"><option value="false">아니오</option><option value="true" ${m.is_leader ? "selected" : ""}>예</option></select></label>
+        <label>이름<input class="inp" name="name_ko" value="${esc(m.name_ko || "")}" required maxlength="50"></label>
+        <label>영문 (여권 표기)<input class="inp" name="name_en" value="${esc(m.name_en || "")}" style="text-transform:uppercase"></label>
+        <label>성별<select class="inp" name="gender"><option value="">—</option><option value="F" ${m.gender === "F" ? "selected" : ""}>여</option><option value="M" ${m.gender === "M" ? "selected" : ""}>남</option></select></label>
+        <label>생년월일<input class="inp" type="date" name="birth_date" value="${m.birth_date || ""}"></label>
+        <label>휴대폰<input class="inp" name="phone" value="${esc(m.phone || "")}" placeholder="010-0000-0000"></label>
+        <label>객실 묶음<input class="inp" name="room_label" value="${esc(m.room_label || "")}" placeholder="A"></label>
+        <label>여권번호 (관리자만)<input class="inp" name="passport_no" value="${esc(s.passport_no || "")}" style="text-transform:uppercase"></label>
+        <label>여권 만료일<input class="inp" type="date" name="passport_expiry" value="${s.passport_expiry || ""}"></label>
+        <label class="full">국내 비상연락 (이름 · 관계 · 번호)<input class="inp" name="emergency_contact" value="${esc(m.emergency_contact || "")}"></label>
+        <label class="full">알레르기 · 식이<input class="inp" name="diet_note" value="${esc(m.diet_note || "")}"></label>
+        <label class="full">메모<input class="inp" name="note" value="${esc(m.note || "")}"></label>
+        <div class="full row-actions"><button class="btn primary">저장</button>${m.id ? '<button type="button" class="btn danger" id="del">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button></div></form>`, true);
+      md.querySelector("#mf").onsubmit = async e => {
+        e.preventDefault();
+        const o = Object.fromEntries(new FormData(e.target));
+        try {
+          const saved = await Store.saveMember(plan.id, { ...o, id: m.id, seq: +o.seq || 0, is_leader: o.is_leader === "true", name_en: (o.name_en || "").toUpperCase() });
+          const mid = m.id || (saved && saved.id) || (await Store.members(plan.id)).slice(-1)[0].id;
+          if (o.passport_no || o.passport_expiry || sec[mid]) await Store.saveSecret(plan.id, mid, { passport_no: (o.passport_no || "").toUpperCase(), passport_expiry: o.passport_expiry });
+          Shell.closeModal(); Shell.toast("저장했습니다"); members(box, plan);
+        } catch (err) { Shell.toast(err.message); }
+      };
+      const del = md.querySelector("#del");
+      if (del) del.onclick = async () => { if (!confirm(`${m.name_ko} 님을 명단에서 지울까요? 되돌릴 수 없습니다.`)) return; try { await Store.deleteMember(plan.id, m.id); Shell.closeModal(); members(box, plan); } catch (err) { Shell.toast(err.message); } };
+    };
+    box.querySelector("#add").onclick = () => edit(null);
+    box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => edit(list.find(x => x.id === b.dataset.edit)));
+    box.querySelector("#paste").onclick = () => {
+      const md = Shell.modal(`<h3>엑셀 표에서 붙여넣기</h3>
+        <p class="muted" style="font-size:13px">엑셀에서 아래 순서의 열을 복사해 붙여넣으세요 (탭으로 구분, 머리줄 없이).<br><b>이름 · 영문 · 성별(남/여) · 생년월일(YYYY-MM-DD) · 휴대폰 · 여권번호 · 여권만료 · 객실</b></p>
+        <textarea class="inp" id="tsv" rows="8" style="width:100%;font-family:var(--font-mono);font-size:12px"></textarea>
+        <div class="row-actions" style="margin-top:10px"><button class="btn primary" id="go">추가</button><button class="btn" onclick="Shell.closeModal()">취소</button></div>`, true);
+      md.querySelector("#go").onclick = async () => {
+        const rows = md.querySelector("#tsv").value.split(/\r?\n/).map(l => l.split("\t")).filter(r => r[0] && r[0].trim());
+        let n = list.length;
+        try {
+          for (const r of rows) {
+            const [ko, en, g, b, ph, pp, pe, room] = r.map(x => (x || "").trim());
+            const saved = await Store.saveMember(plan.id, { seq: ++n, name_ko: ko, name_en: en.toUpperCase(), gender: g === "남" || g === "M" ? "M" : g === "여" || g === "F" ? "F" : "", birth_date: b || "", phone: ph, room_label: room, is_leader: false });
+            const mid = saved && saved.id ? saved.id : (await Store.members(plan.id)).slice(-1)[0].id;
+            if (pp || pe) await Store.saveSecret(plan.id, mid, { passport_no: pp.toUpperCase(), passport_expiry: pe });
+          }
+          Shell.closeModal(); Shell.toast(`${rows.length}명을 추가했습니다`); members(box, plan);
+        } catch (err) { Shell.toast(err.message); }
+      };
+    };
+  }
+
+  /* ---------- 입금 ---------- */
+  async function payments(box, plan) {
+    const [pays, mem, fin] = await Promise.all([Store.payments(plan.id), Store.members(plan.id), Store.getFinance(plan.id)]);
+    const total = calc(plan, fin).revenue, paid = pays.reduce((s, p) => s + p.amount, 0);
+    box.innerHTML = `
+      <div class="grid g3"><div class="card kpi"><div class="label">받을 금액</div><div class="value">${won(total)}</div></div>
+        <div class="card kpi"><div class="label">입금</div><div class="value">${won(paid)}</div></div>
+        <div class="card kpi"><div class="label">미수</div><div class="value">${won(total - paid)}</div></div></div>
+      <div class="spread" style="margin:16px 0 8px"><h2 style="margin:0">입금 기록</h2><button class="btn primary" id="add">${icon("plus", "ic-14")} 입금 기록</button></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>날짜</th><th>입금자</th><th>방법</th><th class="num">금액</th><th>메모</th><th>영수증</th><th></th></tr></thead>
+        <tbody>${pays.map(p => `<tr><td>${p.paid_on}</td><td>${esc(p.payer)}</td><td>${esc(p.method)}</td><td class="num">${won(p.amount)}</td><td class="small">${esc(p.note || "")}</td>
+          <td>${p.receipt_no ? `<a class="btn sm" href="#/plans/${plan.id}/admin/doc/receipt/${p.id}">${icon("printer", "ic-14")} ${esc(p.receipt_no)}</a>` : `<a class="btn sm" href="#/plans/${plan.id}/admin/doc/receipt/${p.id}">발행</a>`}</td>
+          <td><button class="btn sm" data-edit="${p.id}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">아직 입금 기록이 없습니다</td></tr>`}</tbody></table></div>`;
+    const edit = p => {
+      p = p || { paid_on: new Date().toISOString().slice(0, 10), method: "계좌이체" };
+      const md = Shell.modal(`<h3>입금 기록</h3><form class="form" id="pf">
+        <label>입금자<input class="inp" name="payer" value="${esc(p.payer || "")}" required list="mlist"><datalist id="mlist">${mem.map(m => `<option value="${esc(m.name_ko)}">`).join("")}</datalist></label>
+        <label>금액 (환불은 음수)<input class="inp" type="number" name="amount" value="${p.amount || ""}" required></label>
+        <label>날짜<input class="inp" type="date" name="paid_on" value="${p.paid_on}" required></label>
+        <label>방법<select class="inp" name="method">${["계좌이체", "카드", "현금"].map(x => `<option ${p.method === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <label class="full">메모 (계약금 · 잔금 등)<input class="inp" name="note" value="${esc(p.note || "")}"></label>
+        <div class="full row-actions"><button class="btn primary">저장</button>${p.id ? '<button type="button" class="btn danger" id="del">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button></div></form>`);
+      md.querySelector("#pf").onsubmit = async e => {
+        e.preventDefault();
+        const o = Object.fromEntries(new FormData(e.target));
+        const mm = mem.find(m => m.name_ko === o.payer);
+        try { await Store.savePayment(plan.id, { ...p, ...o, member_id: mm ? mm.id : null }); Shell.closeModal(); payments(box, plan); } catch (err) { Shell.toast(err.message); }
+      };
+      const del = md.querySelector("#del");
+      if (del) del.onclick = async () => { if (!confirm("이 입금 기록을 지울까요?")) return; try { await Store.deletePayment(plan.id, p.id); Shell.closeModal(); payments(box, plan); } catch (err) { Shell.toast(err.message); } };
+    };
+    box.querySelector("#add").onclick = () => edit(null);
+    box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => edit(pays.find(x => x.id === b.dataset.edit)));
+  }
+
+  /* ---------- 서류 ---------- */
+  async function docs(box, plan) {
+    const issued = await Store.documents(plan.id);
+    box.innerHTML = `<div class="doc-cards">${Docs.KINDS.map(([k, ic, t, d]) => `<div class="card"><b>${icon(ic, "ic-14")} ${t}</b><div class="muted" style="font-size:13px">${d}</div>
+        <div class="row-actions"><a class="btn sm" href="#/plans/${plan.id}/admin/doc/${k}">${k === "receipt" ? "입금 목록에서 발행" : "열기 · 인쇄"}</a>
+        <span class="muted" style="font-size:12px">발행 ${issued.filter(x => x.kind === k).length}건</span></div></div>`).join("")}</div>
+      <h2>발행 기록</h2>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>발행일</th><th>종류</th><th>번호</th><th>제목</th></tr></thead>
+        <tbody>${issued.map(x => `<tr><td>${x.issued_on}</td><td>${(Docs.KINDS.find(k => k[0] === x.kind) || [, , x.kind])[2]}</td><td style="font-family:var(--font-mono)">${esc(x.doc_no)}</td><td>${esc(x.title || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">아직 발행한 서류가 없습니다</td></tr>'}</tbody></table></div>`;
+    if (box.querySelector('[href$="/doc/receipt"]')) box.querySelector('[href$="/doc/receipt"]').href = `#/plans/${plan.id}/admin/payments`;
+  }
+
+  /* ---------- 일정 자료 ---------- */
+  function data(box, plan) {
+    box.innerHTML = `<p class="muted" style="font-size:13px;margin-top:0">일정 · 장소 · 항공 · 연락처 · 보험 · 고객 안내문이 모두 이 자료 하나에 있습니다. 여기를 고치면 TC · 고객 화면이 같이 바뀝니다.
+      <b>개인정보(고객 이름 · 여권 · 전화)는 넣지 마세요</b> — 명단은 「명단」에서 따로 관리합니다. 항목별 입력 화면은 다음 단계에서 붙입니다.</p>
+      <div class="row-actions" style="margin-bottom:8px">
+        <button class="btn" data-q="insurance">보험 정보 칸으로</button><button class="btn" data-q="contacts">연락처 칸으로</button><button class="btn" data-q="meeting">집결 칸으로</button></div>
+      <textarea class="inp" id="json" rows="28" style="width:100%;font-family:var(--font-mono);font-size:12px" spellcheck="false">${esc(JSON.stringify(plan.itinerary, null, 2))}</textarea>
+      <div class="row-actions" style="margin-top:8px"><button class="btn primary" id="save">저장</button><span class="muted" id="msg" style="font-size:13px"></span></div>`;
+    const ta = box.querySelector("#json");
+    box.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { const i = ta.value.indexOf(`"${b.dataset.q}"`); if (i >= 0) { ta.focus(); ta.setSelectionRange(i, i + b.dataset.q.length + 2); ta.scrollTop = ta.value.slice(0, i).split("\n").length * 15 - 60; } });
+    box.querySelector("#save").onclick = async () => {
+      let v;
+      try { v = JSON.parse(ta.value); } catch (e) { box.querySelector("#msg").textContent = "JSON 형식 오류: " + e.message; return; }
+      if (!Array.isArray(v.items) || !v.places) { box.querySelector("#msg").textContent = "items(배열)와 places 가 있어야 합니다"; return; }
+      try { await Store.savePlan(plan.id, { itinerary: v }); plan.itinerary = v; Shell.toast("저장했습니다"); App.refresh(); } catch (e) { Shell.toast(e.message); }
+    };
+  }
+
+  return { render, calc, priceText };
+})();

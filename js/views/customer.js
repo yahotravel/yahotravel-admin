@@ -1,0 +1,72 @@
+/**
+ * @file js/views/customer.js
+ * @description 고객 공유 화면 (휴대폰 한 장 스크롤). 관리자 · TC 화면의 "고객" 탭과 share.html 이 같이 쓴다.
+ *   순서: 어필(상품 소개) → 출발 안내(집결 · 항공) → 간단 일정표(하루 한 줄) → 포함 · 불포함 → 준비물 · 유의사항 → 긴급 연락.
+ *   원가 · 명단 · TC 전용 연락처는 이 화면에 오지 않는다 (share.html 은 DB 함수 get_shared_plan 이 걸러서 준다).
+ */
+window.CustomerView = (function () {
+  const { esc, icon, fmtDate, nights, planColor, dayColor, telHref } = Shell;
+
+  function render(el, plan) {
+    const T = plan.itinerary || {}, A = T.appeal || {}, c = planColor(plan);
+    const places = T.places || {};
+    const M = T.meeting;
+    const contacts = (T.contacts || []).filter(x => !x.tc);
+    const ins = T.insurance || {};
+    const areaById = Object.fromEntries((T.areas || []).map(a => [a.id, a]));
+
+    el.innerHTML = `<div class="cust">
+      <section class="hero" style="background:${c.fill};color:${c.ink}">
+        <div style="font-size:13px;font-weight:700;letter-spacing:.04em">YAHO TRAVEL · ${fmtDate(plan.start_date, true)} ~ ${fmtDate(plan.end_date, true)} · ${nights(plan)}박 ${nights(plan) + 1}일</div>
+        <h1>${esc(A.headline || plan.title)}</h1>
+        ${A.lead ? `<p>${esc(A.lead)}</p>` : ""}
+        <p style="font-size:14px;opacity:.85">${esc(plan.group_name || "")}${plan.group_name ? " · " : ""}${plan.pax}명</p>
+      </section>
+
+      ${(A.highlights || []).length ? `<div class="hl">${A.highlights.map((h, i) => `<div class="card">
+        <span class="day-dot" style="background:${c.fill};color:${c.ink}">${i + 1}</span>
+        <div><b>${esc(h.title)}</b><div class="muted" style="font-size:14px;margin-top:2px">${esc(h.text)}</div></div></div>`).join("")}</div>` : ""}
+
+      <h2>${icon("plane")} 출발 안내</h2>
+      ${M ? `<div class="card" style="margin-bottom:10px">
+        <div class="muted" style="font-size:13px">공항 집결</div>
+        <div style="font-size:30px;font-weight:800;font-variant-numeric:tabular-nums">${esc(M.time)} ${M.confirmed ? "" : '<span class="badge est" style="font-size:13px;vertical-align:middle">확정 전</span>'}</div>
+        <div style="font-weight:700">${fmtDate(M.date, true)}</div>
+        <div style="margin-top:4px">${icon("map-pin", "ic-14")} ${esc(M.place)}</div>
+        ${M.note ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(M.note)}</div>` : ""}</div>` : ""}
+      <div class="grid g2">${(T.flights || []).map((f, i) => `<div class="card">
+        <div class="muted" style="font-size:13px">${i ? "오는 편" : "가는 편"}${f.team ? " · " + esc(f.team) : ""} · ${fmtDate(f.date, true)} · ${esc(f.no)}</div>
+        <div class="flight-card"><div><div class="t">${f.dep}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${f.arr}</div>${esc(f.to)}</div></div></div>`).join("")}</div>
+
+      <h2>${icon("calendar")} 일정 한눈에</h2>
+      <div class="days">${(T.days || []).map(d => {
+        const dc = dayColor(d.d), h = d.hotel ? places[d.hotel] : null;
+        return `<div class="d"><div class="dl"><span style="color:${dc.ink};background:${dc.fill};padding:1px 8px;border-radius:999px">${d.d}일차</span><small>${esc((T.dateLabels || [])[d.d - 1] || "")}</small></div>
+          <div><div>${esc(d.summary)}</div>
+          <div class="m">${icon("utensils", "ic-14")} 조 ${esc(d.meals[0])} · 중 ${esc(d.meals[1])} · 석 ${esc(d.meals[2])}<br>${icon("bed", "ic-14")} ${h ? esc(h.name) : "귀국"}</div></div></div>`;
+      }).join("")}</div>
+      <p class="muted" style="font-size:13px">날씨 · 도로 사정에 따라 순서가 바뀔 수 있으며, 현지에서 인솔자가 안내합니다.</p>
+
+      ${(A.includes || A.excludes) ? `<h2>포함 · 불포함</h2>
+      <div class="grid g2"><div class="card"><b>포함</b><ul>${(A.includes || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+        <div class="card"><b>불포함</b><ul>${(A.excludes || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>` : ""}
+
+      ${(A.pack || []).length ? `<details><summary>준비물 (${A.pack.length})</summary><ul>${A.pack.map(([t, n]) => `<li><b>${esc(t)}</b>${n ? ` <span class="muted">— ${esc(n)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
+      ${(A.notices || []).length ? `<details><summary>알아두실 점</summary><ul>${A.notices.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
+
+      <h2>${icon("phone")} 긴급 연락</h2>
+      <div class="grid" style="gap:8px">
+        ${contacts.filter(x => x.group === "company").map(x => callCard(x.role, x.tel, telHref(x), x.note)).join("")}
+        ${callCard(`여행자보험${ins.company ? " · " + ins.company : ""}`, ins.phone, ins.phone ? telHref(ins) : null, ins.phone ? (ins.label || "해외 긴급지원 (24시간)") : "보험사 안내는 출발 전에 드립니다")}
+      </div>
+      <p class="muted" style="font-size:12px;margin-top:24px">야호트래블 · 국내외여행업 제2026-000001호 · 055-736-6068</p>
+    </div>`;
+  }
+
+  function callCard(label, num, href, note) {
+    return href ? `<a class="card call" href="${href}"><span class="ic-wrap">${icon("phone")}</span><span><b>${esc(label)}</b><span class="num" style="display:block">${esc(num)}</span>${note ? `<small>${esc(note)}</small>` : ""}</span></a>`
+      : `<div class="card call missing"><span class="ic-wrap">${icon("phone")}</span><span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ""}</span></div>`;
+  }
+
+  return { render, callCard };
+})();

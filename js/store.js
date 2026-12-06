@@ -1,0 +1,241 @@
+/**
+ * @file js/store.js
+ * @description 자료 창구. 두 가지 방식이 같은 함수로 동작한다.
+ *   - live: Supabase 로그인 후 실제 DB (권한은 DB의 RLS가 판단 — 관리자 admin/staff, TC 는 배정된 플랜만)
+ *   - demo: 로그인 없이 data/demo-*.js 자료로 화면을 본다. 고친 내용은 이 브라우저(localStorage)에만 남는다.
+ *   화면 코드는 Store.* 만 부르고 어느 방식인지 신경 쓰지 않는다.
+ */
+window.Store = (function () {
+  const CFG = window.APP_CONFIG;
+  const MODE_KEY = "yaho_admin_mode_v1";        // sessionStorage: "demo" 이면 데모
+  const DEMO_KEY = "yaho_admin_demo_v1";        // localStorage: 데모에서 고친 내용
+  const DEMO_ROLE_KEY = "yaho_admin_demo_role_v1";
+  let sb = null, user = null, profile = null, mode = null;
+
+  /* ---------- Supabase 불러오기 ---------- */
+  function loadSdk() {
+    if (window.supabase && window.supabase.createClient) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const s = document.createElement("script"); s.src = CFG.supabaseJs; s.onload = res; s.onerror = () => rej(new Error("sdk")); document.head.appendChild(s);
+    });
+  }
+  async function client() {
+    if (sb) return sb;
+    await loadSdk();
+    sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
+    return sb;
+  }
+  function check({ data, error }) { if (error) throw error; return data; }
+
+  /* ---------- 데모 자료 ---------- */
+  let demo = null;
+  function demoDb() {
+    if (demo) return demo;
+    const base = JSON.parse(JSON.stringify(window.DEMO_PLANS || []));
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(DEMO_KEY) || "{}"); } catch (e) { /* 처음 */ }
+    demo = base.map(b => saved[b.plan.id] ? Object.assign(b, saved[b.plan.id]) : b);
+    return demo;
+  }
+  function demoSave() {
+    const out = {};
+    demo.forEach(d => { out[d.plan.id] = d; });
+    try { localStorage.setItem(DEMO_KEY, JSON.stringify(out)); } catch (e) { /* 저장 공간 부족이어도 화면은 동작 */ }
+  }
+  const demoOf = id => demoDb().find(d => d.plan.id === id);
+  const uid = () => "demo-" + Math.random().toString(36).slice(2, 10);
+
+  /* ---------- 시작 · 로그인 ---------- */
+  async function init() {
+    if (sessionStorage.getItem(MODE_KEY) === "demo") { mode = "demo"; return state(); }
+    try {
+      const c = await client();
+      const { data } = await c.auth.getSession();
+      if (data.session) { user = data.session.user; await loadProfile(); mode = "live"; }
+    } catch (e) { /* 통신 안 됨 → 로그인 화면에서 데모 선택 가능 */ }
+    return state();
+  }
+  async function loadProfile() {
+    const c = await client();
+    const rows = check(await c.from("staff_profiles").select("id, display_name, role, is_active").eq("id", user.id));
+    profile = rows[0] || null;
+  }
+  async function signIn(email, password) {
+    const c = await client();
+    const data = check(await c.auth.signInWithPassword({ email, password }));
+    user = data.user; await loadProfile(); mode = "live";
+    sessionStorage.removeItem(MODE_KEY);
+    return state();
+  }
+  async function signOut() {
+    if (mode === "live") { try { await (await client()).auth.signOut(); } catch (e) { /* 이미 끊김 */ } }
+    user = null; profile = null; mode = null; sessionStorage.removeItem(MODE_KEY);
+  }
+  function startDemo() { sessionStorage.setItem(MODE_KEY, "demo"); mode = "demo"; return state(); }
+  function setDemoRole(r) { localStorage.setItem(DEMO_ROLE_KEY, r); }
+  function role() {
+    if (mode === "demo") return localStorage.getItem(DEMO_ROLE_KEY) || "admin";
+    return profile && profile.is_active ? profile.role : null;
+  }
+  function state() {
+    return { mode, role: role(), name: mode === "demo" ? "데모" : profile ? profile.display_name : user ? user.email : null, email: user ? user.email : null, isStaffUser: !!profile };
+  }
+  const isOffice = () => ["admin", "staff"].includes(role());
+
+  /* ---------- 플랜 ---------- */
+  const LIST_COLS = "id, code, title, group_name, start_date, end_date, pax, status, color, pref_codes, muni_codes";
+  async function listPlans() {
+    let rows;
+    if (mode === "demo") rows = demoDb().map(d => d.plan);
+    else rows = check(await (await client()).from("plans").select(LIST_COLS));
+    return rows.slice().sort((a, b) => b.start_date.localeCompare(a.start_date));
+  }
+  async function getPlan(id) {
+    if (mode === "demo") { const d = demoOf(id); if (!d) throw new Error("not found"); return d.plan; }
+    const rows = check(await (await client()).from("plans").select("*").eq("id", id));
+    if (!rows[0]) throw new Error("not found");
+    return rows[0];
+  }
+  async function savePlan(id, patch) {
+    if (mode === "demo") { Object.assign(demoOf(id).plan, patch); demoSave(); return demoOf(id).plan; }
+    return check(await (await client()).from("plans").update(patch).eq("id", id).select("*"))[0];
+  }
+  async function createPlan(row) {
+    if (mode === "demo") { const id = uid(); demoDb().push({ plan: { id, share_token: uid(), share_enabled: false, ...row }, finance: { fx: 9, price_per_person: 0, items: [] }, members: [], secrets: {}, payments: [], documents: [] }); demoSave(); return demoOf(id).plan; }
+    const c = await client();
+    const p = check(await c.from("plans").insert(row).select("*"))[0];
+    check(await c.from("plan_finance").insert({ plan_id: p.id }));
+    return p;
+  }
+  async function rotateShare(id) {
+    if (mode === "demo") { demoOf(id).plan.share_token = uid(); demoSave(); return demoOf(id).plan.share_token; }
+    return check(await (await client()).rpc("rotate_plan_share_token", { p_plan: id }));
+  }
+
+  /* ---------- 비용 ---------- */
+  async function getFinance(id) {
+    if (mode === "demo") return demoOf(id).finance;
+    const rows = check(await (await client()).from("plan_finance").select("*").eq("plan_id", id));
+    return rows[0] || { plan_id: id, fx: 9, price_per_person: 0, items: [] };
+  }
+  async function saveFinance(id, f) {
+    if (mode === "demo") { demoOf(id).finance = f; demoSave(); return f; }
+    return check(await (await client()).from("plan_finance").upsert(Object.assign({ plan_id: id, fx: f.fx, price_per_person: f.price_per_person, items: f.items }, f.tiers ? { tiers: f.tiers } : {})).select("*"))[0];
+  }
+
+  /* ---------- 고객 명단 ---------- */
+  const MEMBER_COLS = ["seq", "name_ko", "name_en", "gender", "birth_date", "phone", "emergency_contact", "room_label", "diet_note", "note", "is_leader"];
+  async function members(id) {
+    if (mode === "demo") return demoOf(id).members.slice().sort((a, b) => a.seq - b.seq);
+    return check(await (await client()).from("plan_members").select("*").eq("plan_id", id).order("seq"));
+  }
+  async function saveMember(planId, m) {
+    const row = {}; MEMBER_COLS.forEach(k => { row[k] = m[k] === "" ? null : m[k]; });
+    if (mode === "demo") {
+      const list = demoOf(planId).members;
+      let out;
+      if (m.id) out = Object.assign(list.find(x => x.id === m.id), row); else { out = { id: uid(), ...row }; list.push(out); }
+      demoSave(); return out;
+    }
+    const c = await client();
+    if (m.id) return check(await c.from("plan_members").update(row).eq("id", m.id).select("*"))[0];
+    return check(await c.from("plan_members").insert({ plan_id: planId, ...row }).select("*"))[0];
+  }
+  async function deleteMember(planId, mid) {
+    if (mode === "demo") { const d = demoOf(planId); d.members = d.members.filter(x => x.id !== mid); delete d.secrets[mid]; demoSave(); return; }
+    check(await (await client()).from("plan_members").delete().eq("id", mid));
+  }
+  async function secrets(planId, memberIds) {
+    if (mode === "demo") return demoOf(planId).secrets;
+    if (!memberIds.length) return {};
+    const rows = check(await (await client()).from("plan_member_secrets").select("*").in("member_id", memberIds));
+    return Object.fromEntries(rows.map(r => [r.member_id, r]));
+  }
+  async function saveSecret(planId, mid, s) {
+    const row = { passport_no: s.passport_no || null, passport_expiry: s.passport_expiry || null };
+    if (mode === "demo") { demoOf(planId).secrets[mid] = row; demoSave(); return; }
+    check(await (await client()).from("plan_member_secrets").upsert({ member_id: mid, ...row }));
+  }
+
+  /* ---------- 입금 · 서류 ---------- */
+  async function payments(id) {
+    if (mode === "demo") return demoOf(id).payments.slice().sort((a, b) => a.paid_on.localeCompare(b.paid_on));
+    return check(await (await client()).from("plan_payments").select("*").eq("plan_id", id).order("paid_on"));
+  }
+  async function savePayment(planId, p) {
+    const row = { member_id: p.member_id || null, payer: p.payer, amount: +p.amount, paid_on: p.paid_on, method: p.method || "계좌이체", receipt_no: p.receipt_no || null, note: p.note || null };
+    if (mode === "demo") { const l = demoOf(planId).payments; if (p.id) Object.assign(l.find(x => x.id === p.id), row); else l.push({ id: uid(), ...row }); demoSave(); return; }
+    const c = await client();
+    if (p.id) return check(await c.from("plan_payments").update(row).eq("id", p.id));
+    return check(await c.from("plan_payments").insert({ plan_id: planId, ...row }));
+  }
+  async function deletePayment(planId, pid) {
+    if (mode === "demo") { const d = demoOf(planId); d.payments = d.payments.filter(x => x.id !== pid); demoSave(); return; }
+    check(await (await client()).from("plan_payments").delete().eq("id", pid));
+  }
+  async function documents(id) {
+    if (mode === "demo") return demoOf(id).documents.slice().sort((a, b) => b.issued_on.localeCompare(a.issued_on));
+    return check(await (await client()).from("plan_documents").select("*").eq("plan_id", id).order("issued_on", { ascending: false }));
+  }
+  async function addDocument(planId, d) {
+    const row = { kind: d.kind, doc_no: d.doc_no, issued_on: d.issued_on, title: d.title || null, payload: d.payload || {}, file_path: d.file_path || null };
+    if (mode === "demo") { demoOf(planId).documents.push({ id: uid(), ...row }); demoSave(); return row; }
+    return check(await (await client()).from("plan_documents").insert({ plan_id: planId, ...row }).select("*"))[0];
+  }
+
+  /* ---------- 증빙 파일 ---------- */
+  async function uploadFile(planId, file) {
+    if (mode === "demo") throw new Error("데모에서는 파일을 올릴 수 없습니다 — 로그인 후 사용하세요");
+    const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(-80);
+    const path = `${planId}/${Date.now()}_${safe}`;
+    check(await (await client()).storage.from("plan-files").upload(path, file, { upsert: false }));
+    return path;
+  }
+  async function fileUrl(path) {
+    if (mode === "demo") return null;
+    return check(await (await client()).storage.from("plan-files").createSignedUrl(path, 300)).signedUrl;
+  }
+
+  /* ---------- TC 배정 ---------- */
+  async function staffList() {
+    if (mode === "demo") return [{ id: "demo-tc", display_name: "데모 TC", role: "tc", is_active: true }];
+    return check(await (await client()).from("staff_profiles").select("id, display_name, role, is_active").order("display_name"));
+  }
+  async function assignments(planId) {
+    if (mode === "demo") return demoOf(planId).assign || [];
+    return check(await (await client()).from("plan_assignments").select("staff_id").eq("plan_id", planId)).map(r => r.staff_id);
+  }
+  async function setAssignment(planId, staffId, on) {
+    if (mode === "demo") { const d = demoOf(planId); d.assign = (d.assign || []).filter(x => x !== staffId); if (on) d.assign.push(staffId); demoSave(); return; }
+    const c = await client();
+    if (on) check(await c.from("plan_assignments").upsert({ plan_id: planId, staff_id: staffId }));
+    else check(await c.from("plan_assignments").delete().eq("plan_id", planId).eq("staff_id", staffId));
+  }
+
+  /* ---------- 데모 일정을 DB로 가져오기 (가짜 참가자는 빼고) ---------- */
+  async function importDemo(demoId) {
+    const d = JSON.parse(JSON.stringify((window.DEMO_PLANS || []).find(x => x.plan.id === demoId)));
+    const c = await client();
+    const { id, share_token, share_enabled, ...row } = d.plan;
+    const exist = check(await c.from("plans").select("id").eq("code", row.code));
+    if (exist[0]) throw new Error(`코드 ${row.code} 플랜이 이미 있습니다`);
+    const p = check(await c.from("plans").insert(row).select("*"))[0];
+    check(await c.from("plan_finance").insert(Object.assign({ plan_id: p.id, fx: d.finance.fx, price_per_person: d.finance.price_per_person, items: d.finance.items }, d.finance.tiers ? { tiers: d.finance.tiers } : {})));
+    return p;
+  }
+
+  /* ---------- 고객 공유 ---------- */
+  async function sharedPlan(token) {
+    if (/^demo/.test(token) || sessionStorage.getItem(MODE_KEY) === "demo") {
+      const d = demoDb().find(x => x.plan.share_token === token) || demoDb()[0];
+      return d ? d.plan : null;
+    }
+    const c = await client();
+    return check(await c.rpc("get_shared_plan", { p_token: token }));
+  }
+
+  return { init, signIn, signOut, startDemo, setDemoRole, role, state, isOffice, get mode() { return mode; },
+    listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
+    members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
+    uploadFile, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
+})();

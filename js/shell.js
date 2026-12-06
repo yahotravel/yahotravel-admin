@@ -1,0 +1,251 @@
+/**
+ * @file js/shell.js
+ * @description 화면 뼈대(레일 · 패널 · 헤더 · 탭)와 공통 도구. WebApp Common GUI 「화면」 규칙을 순수 HTML/JS로 옮겼다.
+ *   레일: 플랜 · 달력 · 지도. 화면 전환은 app.js 의 주소(#/...) 라우터가 맡고, 이 파일은 그릴 자리만 만든다.
+ *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
+ */
+window.AppVersion = "v0.2.0";
+window.SiteVersion = "20261208v5";
+
+window.Shell = (function () {
+  const ICONS = {
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+    "log-out": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    "chevron-left": '<path d="m15 18-6-6 6-6"/>',
+    "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+    edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
+    star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>',
+    "log-in": '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+    home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+    wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-6a3 3 0 0 0 0 6h6z"/>',
+    luggage: '<rect x="6" y="6" width="12" height="14" rx="2"/><path d="M9 6V3h6v3M10 20v1M14 20v1M10 10v6M14 10v6"/>',
+    map: '<path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3zM9 3v15M15 6v15"/>',
+    navigation: '<path d="M3 11 22 2l-9 19-2-8-8-2z"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
+    layers: '<path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>',
+    "rotate-ccw": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+    play: '<path d="M6 3l14 9-14 9V3z"/>',
+    pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+    "skip-forward": '<path d="M5 4l10 8-10 8V4zM19 5v14"/>',
+    "skip-back": '<path d="M19 20 9 12l10-8v16zM5 19V5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.1 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+    car: '<path d="M5 17H3v-5l2-5h14l2 5v5h-2"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5M3 12h18"/>',
+    plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+    utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>',
+    bed: '<path d="M2 4v16M2 8h18a2 2 0 0 1 2 2v10M2 17h20M6 8v9"/>',
+    camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3zM12 9v4M12 17h.01"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    printer: '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+    "map-pin": '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    locate: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>',
+    hotspring: '<path d="M4 20h16M7 16c0-2 2-2 2-4s-2-2-2-4M12 16c0-2 2-2 2-4s-2-2-2-4M17 16c0-2 2-2 2-4s-2-2-2-4"/>',
+    flag: '<path d="M4 22V4M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1"/>'
+  };
+  function icon(name, cls) {
+    return `<svg class="ic ${cls || ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
+  }
+
+  const SETTINGS_KEY = "project_settings_v1";
+  const PANEL_KEY = "yaho_admin_panel_v1";
+  const THEMES = [["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"], ["gray", "스톤"], ["navy", "네이비"]];
+
+  function readSettings() {
+    try { return Object.assign({ theme: "system", fontScale: 1 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); }
+    catch (e) { return { theme: "system", fontScale: 1 }; }
+  }
+  function saveSettings(s) { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* 저장 실패해도 동작 */ } }
+  function applySettings(s) {
+    const root = document.documentElement;
+    if (s.theme && s.theme !== "system") root.setAttribute("data-skin", s.theme); else root.removeAttribute("data-skin");
+    root.style.setProperty("--font-scale", s.fontScale || 1);
+  }
+  applySettings(readSettings());
+
+  let opts = null, app = null, tabHandler = null, toastTimer = null;
+  const isNarrow = () => matchMedia("(max-width: 960px)").matches;
+
+  /**
+   * 뼈대를 그린다.
+   * @param {object} o { rail:[{id,icon,label}], railFoot: () => html, onRail(id), bare: 레일 · 패널 없이 (고객 공유 화면), settingsExtra: () => html }
+   */
+  function mount(o) {
+    opts = o;
+    app = document.createElement("div");
+    app.className = "app" + (o.bare ? " bare" : "");
+    let panelOpen = true;
+    try { panelOpen = localStorage.getItem(PANEL_KEY) !== "closed"; } catch (e) { /* 기본 열림 */ }
+    if (!panelOpen) app.classList.add("panel-closed");
+    app.innerHTML = `
+      ${o.bare ? "" : `<nav class="rail" aria-label="주 메뉴">
+        <a class="logo" href="#/plans" title="야호트래블 플랜 관리">Y</a>
+        ${(o.rail || []).map(r => `<a class="rail-btn" data-rail="${r.id}" href="#/${r.id}" title="${r.label}" aria-label="${r.label}">${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("")}
+        <div class="spacer"></div>
+        <div class="rail-foot"></div>
+      </nav>
+      <aside class="panel" aria-label="패널">
+        <div class="panel-head"><span class="panel-title"></span>
+          <button class="icon-btn" data-act="panel" title="패널 닫기" aria-label="패널 닫기">${icon("x")}</button></div>
+        <div class="panel-body"></div>
+        <div class="panel-foot">${window.AppVersion} · ${window.SiteVersion}</div>
+      </aside>`}
+      <div class="main">
+        <header class="header">
+          <div class="left">
+            ${o.bare ? `<span class="brand">YAHO TRAVEL</span>` : `<button class="icon-btn" data-act="menu" title="메뉴" aria-label="메뉴">${icon("menu")}</button>`}
+            <span class="title"></span>
+          </div>
+          <div class="tabs-wrap"><div class="tabs" role="tablist"></div></div>
+          <div class="right">
+            <button class="icon-btn" data-act="share" title="이 화면 주소 복사" aria-label="주소 복사">${icon("share")}</button>
+            <button class="icon-btn" data-act="settings" title="설정" aria-label="설정">${icon("gear")}</button>
+          </div>
+          <div class="pop" id="settings-pop"></div>
+        </header>
+        <div class="content"><div class="content-inner" id="view"></div></div>
+      </div>
+      <div class="backdrop" data-act="drawer-close"></div>
+      <div class="toast" role="status"></div>
+      <div class="modal-bg" id="modal"><div class="modal"></div></div>`;
+    document.body.prepend(app);
+    if (o.railFoot) app.querySelector(".rail-foot").innerHTML = o.railFoot();
+
+    app.addEventListener("click", e => {
+      const a = e.target.closest("[data-act]");
+      if (a) {
+        const act = a.dataset.act;
+        if (act === "menu") { if (isNarrow()) app.classList.add("drawer"); else togglePanel(); }
+        else if (act === "panel") { if (isNarrow()) app.classList.remove("drawer"); else togglePanel(); }
+        else if (act === "drawer-close") app.classList.remove("drawer");
+        else if (act === "share") copyText(location.href, "주소를 복사했습니다");
+        else if (act === "settings") toggleSettings();
+        return;
+      }
+      // 패널 · 레일 안의 링크를 누르면 휴대폰 서랍은 닫는다
+      if (e.target.closest(".panel a, .panel .nav-item, .rail a")) app.classList.remove("drawer");
+    });
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") { closeModal(); document.getElementById("settings-pop").classList.remove("open"); app.classList.remove("drawer"); }
+    });
+    document.addEventListener("click", e => {
+      const pop = document.getElementById("settings-pop");
+      if (pop.classList.contains("open") && !e.target.closest("#settings-pop") && !e.target.closest('[data-act="settings"]')) pop.classList.remove("open");
+    });
+    document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
+  }
+
+  function refreshRailFoot() { if (opts && opts.railFoot && app.querySelector(".rail-foot")) app.querySelector(".rail-foot").innerHTML = opts.railFoot(); }
+  function setRail(id) { app.querySelectorAll("[data-rail]").forEach(b => b.classList.toggle("on", b.dataset.rail === id)); }
+  function setTitle(t) { app.querySelector(".header .title").textContent = t || ""; document.title = (t ? t + " — " : "") + "야호트래블 플랜"; }
+  function setPanel(title, html) {
+    if (!app.querySelector(".panel")) return;
+    app.querySelector(".panel-title").textContent = title || "";
+    app.querySelector(".panel-body").innerHTML = html || "";
+  }
+  function panelBody() { return app.querySelector(".panel-body"); }
+  function view() { return document.getElementById("view"); }
+
+  /** 머리줄 탭. tabs: [{id,label}], cur: 지금 탭, onTab(id) */
+  function setTabs(tabs, cur, onTab) {
+    tabHandler = onTab;
+    const bar = app.querySelector(".tabs");
+    bar.innerHTML = (tabs || []).map(t => `<button class="tab ${t.id === cur ? "on" : ""}" data-tab="${t.id}" role="tab">${t.label}</button>`).join("");
+    bar.querySelectorAll(".tab").forEach(b => b.onclick = () => tabHandler && tabHandler(b.dataset.tab));
+    const on = bar.querySelector(".tab.on");
+    // scrollIntoView 는 overflow:hidden 인 바깥 뼈대까지 밀어 버리므로 탭 줄만 직접 민다
+    if (on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+  }
+
+  function togglePanel() {
+    app.classList.toggle("panel-closed");
+    try { localStorage.setItem(PANEL_KEY, app.classList.contains("panel-closed") ? "closed" : "open"); } catch (e) { /* 무시 */ }
+  }
+
+  function toggleSettings() {
+    const pop = document.getElementById("settings-pop");
+    const s = readSettings();
+    pop.innerHTML = `
+      ${opts.settingsExtra ? opts.settingsExtra() : ""}
+      <div class="row"><span>글자 크기</span>
+        <span class="seg">${[[0.9, "작게"], [1, "보통"], [1.15, "크게"]].map(([v, l]) => `<button data-fs="${v}" class="${(s.fontScale || 1) == v ? "on" : ""}">${l}</button>`).join("")}</span></div>
+      <div class="row" style="display:block"><div style="margin-bottom:6px">테마</div>
+        <div class="themes">${THEMES.map(([v, l]) => `<button data-theme="${v}" class="${s.theme === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+      <div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`;
+    pop.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => { s.theme = b.dataset.theme; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
+    pop.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => { s.fontScale = +b.dataset.fs; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
+    if (opts.onSettings) opts.onSettings(pop);
+    pop.classList.toggle("open");
+  }
+
+  function copyText(text, okMsg) {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => toast(okMsg || "복사했습니다"))
+      .catch(() => modal(`<h3>복사하기</h3><p class="muted" style="font-size:13px">자동 복사가 막혀 있습니다. 아래 글자를 길게 눌러 복사하세요.</p><textarea class="inp" rows="3" style="width:100%" readonly>${esc(text)}</textarea><div style="margin-top:10px"><button class="btn" onclick="Shell.closeModal()">닫기</button></div>`));
+  }
+
+  function modal(html, wide) {
+    const m = document.getElementById("modal");
+    m.querySelector(".modal").innerHTML = html;
+    m.querySelector(".modal").classList.toggle("wide", !!wide);
+    m.classList.add("open");
+    return m.querySelector(".modal");
+  }
+  function closeModal() { document.getElementById("modal")?.classList.remove("open"); }
+
+  function toast(msg) {
+    const t = document.querySelector(".toast");
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+  }
+
+  /* ---------- 공통 계산 ---------- */
+  const won = n => n == null ? "—" : Math.round(n).toLocaleString("ko-KR") + "원";
+  const yen = n => n == null ? "—" : Math.round(n).toLocaleString("ko-KR") + "엔";
+  const num = n => n == null ? "—" : Math.round(n).toLocaleString("ko-KR");
+  const toMin = hhmm => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+  const hhmm = min => { min = Math.max(0, Math.round(min)); return String(Math.floor(min / 60) % 24).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0"); };
+  function dur(min) { min = Math.round(min); if (min < 60) return min + "분"; const h = Math.floor(min / 60), m = min % 60; return h + "시간" + (m ? " " + m + "분" : ""); }
+  function haversine(a, b) {
+    const R = 6371, r = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  function dayColor(d) { const p = (window.TRIP?.dayPalette || [4, 1, 3, 5])[d - 1] || 4; return { p, fill: `var(--sp${p}-fill)`, ink: `var(--sp${p}-ink)`, mid: `var(--sp${p}-mid)` }; }
+  const KIND = { meet: ["flag", "집합"], task: ["check", "수속"], flight: ["plane", "항공"], move: ["car", "이동"], visit: ["camera", "관광"], meal: ["utensils", "식사"], hotel: ["bed", "숙소"], free: ["hotspring", "자유 · 휴식"] };
+  function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function mapsLink(p) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.lat + "," + p.lon)}`;
+  }
+
+  /** 전화 링크: 해외에서 누를 때를 위해 국제 번호(+81 · +82)를 쓴다 */
+  function telHref(c) { const n = (c.intl || c.tel || "").replace(/[^\d+]/g, ""); return n ? "tel:" + n : null; }
+  function dirLink(p) { return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving`; }
+  const fmtDate = (iso, withDow) => { if (!iso) return "—"; const d = new Date(iso + "T00:00:00"); const s = `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; return withDow ? s + "(" + "일월화수목금토"[d.getDay()] + ")" : s; };
+  const nights = p => Math.round((Date.parse(p.end_date) - Date.parse(p.start_date)) / 86400000);
+  const STATUS = { draft: ["작성 중", ""], confirmed: ["확정", "p3"], done: ["종료", ""], cancelled: ["취소", "p5"] };
+  function planColor(p) { const c = p.color || 1; return { p: c, fill: `var(--sp${c}-fill)`, ink: `var(--sp${c}-ink)`, mid: `var(--sp${c}-mid)` }; }
+
+  return { mount, setRail, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
+    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, isNarrow };
+})();
