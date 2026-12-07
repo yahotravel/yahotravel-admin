@@ -1,13 +1,16 @@
 /**
  * @file js/app.js
  * @description 주소(#/...)로 화면을 고르는 라우터와 로그인.
+ *   #/login                       로그인
  *   #/plans                       플랜 목록 (레일 1)
- *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · now(지금) · people(고객정보) · schedule(일정) · customer(고객) · sos(긴급)
- *   #/calendar                    달력 (레일 2)
- *   #/map[/<id>]                  지도 (레일 3)
+ *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · now(지금) · people(고객정보) · schedule(일정) · customer(고객) · promo(홍보) · sos(긴급)
+ *   #/calendar[/<id>]             달력 (레일 2) — id 를 주면 그 플랜을 강조
+ *   #/map[/<id>]                  지도 (레일 3) · #/map/g/<연 또는 연-월> 은 그 기간 플랜을 한꺼번에
+ *   #/events[/<YYYY-MM>]          행사 (레일 4)
  *   #/settings                    설정 페이지 (레일 아래 톱니) — 「돌아가기」는 들어오기 전 화면으로
  *   볼 수 있는 플랜: 관리자 · 내부직원 = 전체 / TC = 배정된 플랜 / 고객 = 본인이 참가한 플랜 (DB 권한이 판단)
- *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 지금 · 고객정보 · 일정 · 고객 · 긴급 / 고객 = 지금 · 고객 · 긴급
+ *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 관리자 빼고 전부 / 고객 = 지금 · 고객 · 홍보 · 긴급 (tabsFor)
+ *   화면이 치우기 함수를 돌려주면 keep() 이 맡았다가 다음 화면으로 갈 때 부른다(타이머 · 리스너 · 임시 주소 정리).
  */
 window.App = (function () {
   const { esc, icon } = Shell;
@@ -42,7 +45,8 @@ window.App = (function () {
       onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); pop.classList.remove("open"); Shell.refreshRailFoot(); route(); }) });
     document.addEventListener("click", async e => {
       const b = e.target.closest("[data-app]"); if (!b) return;
-      if (b.dataset.app === "logout") { await Store.signOut(); planCache = {}; Shell.refreshRailFoot(); location.hash = "#/login"; }
+      // 고정해 둔 페이지도 지운다 — 같은 기기로 다음 사람이 들어왔을 때 앞사람이 보던 플랜 주소로 열리지 않게
+      if (b.dataset.app === "logout") { await Store.signOut(); Shell.clearHome(); planCache = {}; Shell.refreshRailFoot(); location.hash = "#/login"; }
     });
     Shell.view().innerHTML = `<div class="muted">불러오는 중…</div>`;
     await Store.init();
@@ -79,11 +83,17 @@ window.App = (function () {
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
       if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, { planId: parts[1] }); }
       if (top === "map") { Shell.setTitle("지도"); return await Overview.japan(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
-      if (top === "events") { Shell.setTitle("행사"); dispose = await EventsView.render(el, { ym: parts[1] }); return; }   // dispose: 머리줄 아래 보드 치우기
+      if (top === "events") { Shell.setTitle("행사"); return keep(await EventsView.render(el, { ym: parts[1] }), my); }   // dispose: 머리줄 아래 보드 치우기
       location.hash = "#/plans";
     } catch (e) {
+      if (my !== seq) return;   // 이미 떠난 화면의 오류 — 지금 화면을 덮지 않는다
       el.innerHTML = `<div class="note-box warn">화면을 열지 못했습니다: ${esc(e.message || e)}</div>`;
     }
+  }
+  // 화면이 돌려준 정리 함수를 맡는다. 기다리는 사이 다른 화면으로 넘어갔으면(my !== seq) 맡지 않고 바로 치운다
+  function keep(d, my) {
+    if (my === seq) dispose = d;
+    else if (d) { try { d(); } catch (e) { /* 무시 */ } }
   }
 
   async function plan(el, [id, tab, sub, ...rest], my) {
@@ -99,13 +109,14 @@ window.App = (function () {
     Shell.setPrefetch({ run: cb => Offline.prefetchPlan(id, cb), status: () => Offline.status(id) });   // 설정 창 「미리 받기」
     Shell.setTabs(allowed.map(t => ({ id: t, label: TABS[t], cls: t === "sos" ? "sos" : "" })), tab, t => { location.hash = `#/plans/${id}/${t}`; });
     const list = await Store.listPlans();
+    if (my !== seq) return;   // 목록을 기다리는 사이 다른 화면으로 넘어갔다 — 늦게 온 이 화면이 지금 화면을 덮지 않게
     // 왼쪽 목록에서 지금 보는 플랜은 테두리로 강조 (따로 「이 플랜」 칸은 두지 않는다)
     Shell.setPanel("플랜", `<a class="nav-item" href="#/plans">${icon("chevron-left", "ic-14")} 플랜 목록</a>` + Overview.panelList(list, id));
     const onItem = document.querySelector(".nav-item.cur"); if (onItem) onItem.scrollIntoView({ block: "nearest" });
     if (tab === "admin") return AdminView.render(el, p, sub, rest);
-    if (tab === "promo") return PromoView.render(el, p);
+    if (tab === "promo") return keep(PromoView.render(el, p), my);   // dispose: 그리던 PDF 멈추기 · 임시 주소 풀기
     if (tab === "customer" && Store.isCustomer()) { el.innerHTML = `<div id="proofs"></div><div id="cust"></div>`; custWithProofs(el, p); return; }
-    if (tab !== "customer") { dispose = await TcView.render(el, p, tab); return; }
+    if (tab !== "customer") return keep(await TcView.render(el, p, tab), my);
     {
       const shareUrl = new URL("share.html#" + p.share_token, location.href).href;
       el.innerHTML = `<div class="preview-bar">${icon("user", "ic-14")} 고객에게 보이는 화면입니다 (참가 고객 로그인 · 공유 링크).
@@ -151,6 +162,15 @@ window.App = (function () {
   }
 
   function noStaff(el, s) {
+    // 참가 여행을 조회하다 실패한 것(통신 등)은 「여행이 없다」와 다르다 — 다시 시도하게 한다
+    if (s.lookupFailed) {
+      Shell.setTitle("확인하지 못함");
+      el.innerHTML = `<div class="login"><div class="card"><h3>참가하신 여행을 확인하지 못했습니다</h3>
+        <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정으로 로그인됐지만, 참가 여행을 조회하다 오류가 났습니다. 통신 상태를 확인한 뒤 다시 시도해 주세요.<br>
+          계속 안 되면 야호트래블(055-736-6068)로 알려 주세요.</p>
+        <div class="row-actions"><button class="btn primary" onclick="location.reload()">다시 시도</button><button class="btn" data-app="logout">로그아웃</button></div></div></div>`;
+      return;
+    }
     Shell.setTitle("권한 없음");
     el.innerHTML = `<div class="login"><div class="card"><h3>연결된 여행이 없는 계정입니다</h3>
       <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정은 로그인됐지만 직원으로 등록돼 있지 않고, 이 이메일로 참가 신청된 여행도 없습니다.<br>
@@ -158,6 +178,6 @@ window.App = (function () {
       <button class="btn" data-app="logout">로그아웃</button></div></div>`;
   }
 
-  return { start, refresh, route };
+  return { start, refresh };
 })();
 App.start();

@@ -1,11 +1,15 @@
 /**
  * @file js/shell.js
  * @description 화면 뼈대(레일 · 패널 · 헤더 · 탭)와 공통 도구. WebApp Common GUI 「화면」 규칙을 순수 HTML/JS로 옮겼다.
- *   레일: 플랜 · 달력 · 지도. 화면 전환은 app.js 의 주소(#/...) 라우터가 맡고, 이 파일은 그릴 자리만 만든다.
- *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
+ *   레일: 무엇을 놓을지는 app.js 가 넘겨 준다(플랜 · 달력 · 지도 · 행사, 맨 아래 설정 · 로그인). 고객 공유 화면(share.html)은 레일 · 패널 없이(bare).
+ *   화면 전환은 app.js 의 주소(#/...) 라우터가 맡고, 이 파일은 그릴 자리만 만든다.
+ *   헤더 오른쪽: 페이지 공유 · 미리 받기 · 페이지 고정 아이콘, 지도 고정(일정 탭), 설정 창.
+ *   이 기기에 기억하는 것(localStorage): 설정 project_settings_v1(테마 · 글자 크기 · 재생 속도 · 상호 표기 · 지도 고정),
+ *     패널 열림 yaho_admin_panel_v1, 고정한 페이지 yaho_admin_home_v1(로그아웃하면 지운다).
+ *   공통 계산 · 표기(금액 · 시각 · 날짜 · 전화 · 구글맵 주소 · 플랜 대표색 · CSV)도 여기에 둔다.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v45";
+window.SiteVersion = "20261209v47";
 
 window.Shell = (function () {
   const ICONS = {
@@ -19,12 +23,10 @@ window.Shell = (function () {
     "chevron-left": '<path d="m15 18-6-6 6-6"/>',
     "chevron-right": '<path d="m9 18 6-6-6-6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
-    trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
     edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
     user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
     briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
-    star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
     copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/>',
@@ -33,7 +35,6 @@ window.Shell = (function () {
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
     wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-6a3 3 0 0 0 0 6h6z"/>',
-    luggage: '<rect x="6" y="6" width="12" height="14" rx="2"/><path d="M9 6V3h6v3M10 20v1M14 20v1M10 10v6M14 10v6"/>',
     map: '<path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3zM9 3v15M15 6v15"/>',
     navigation: '<path d="M3 11 22 2l-9 19-2-8-8-2z"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -42,7 +43,6 @@ window.Shell = (function () {
     layers: '<path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>',
     "rotate-ccw": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     play: '<path d="M6 3l14 9-14 9V3z"/>',
-    pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
     "skip-forward": '<path d="M5 4l10 8-10 8V4zM19 5v14"/>',
     "skip-back": '<path d="M19 20 9 12l10-8v16zM5 19V5"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -155,7 +155,6 @@ window.Shell = (function () {
         if (act === "menu") { if (isNarrow()) app.classList.add("drawer"); else togglePanel(); }
         else if (act === "panel") { if (isNarrow()) app.classList.remove("drawer"); else togglePanel(); }
         else if (act === "drawer-close") app.classList.remove("drawer");
-        else if (act === "share") copyText(location.href, "주소를 복사했습니다");
         else if (act === "settings") toggleSettings();
         else if (act === "mapfix") { const s = readSettings(); s.mapFixed = !s.mapFixed; saveSettings(s); applyMapFix(); Shell.toast(s.mapFixed ? "지도 고정 — 일정만 아래 상자 안에서 넘깁니다" : "지도 고정 해제 — 화면을 밀면 지도가 위로 올라갑니다"); }
         return;
@@ -185,7 +184,6 @@ window.Shell = (function () {
     app.querySelector(".panel-title").textContent = title || "";
     app.querySelector(".panel-body").innerHTML = html || "";
   }
-  function panelBody() { return app.querySelector(".panel-body"); }
   function view() { return document.getElementById("view"); }
 
   /** 머리줄 탭. tabs: [{id,label}], cur: 지금 탭, onTab(id) */
@@ -214,18 +212,22 @@ window.Shell = (function () {
   const HOME_KEY = "yaho_admin_home_v1";
   const pinnedHome = () => { try { return localStorage.getItem(HOME_KEY) || ""; } catch (e) { return ""; } };
   const isPinnedHere = () => { const h = pinnedHome(); return !!h && h === location.hash; };
-  let prefetch = null, dlBusy = null;   // prefetch: { run(onProgress) → Promise, status() → { at, bytes, files } | null }
+  // 로그아웃할 때: 고정한 페이지를 지운다 — 같은 기기로 다음 사람이 들어왔을 때 앞사람의 플랜 주소로 열리지 않게
+  function clearHome() { try { localStorage.removeItem(HOME_KEY); } catch (e) { /* 무시 */ } refreshActs(); }
+  let prefetch = null, dlBusy = null;   // prefetch: { run(onProgress) → Promise<{ failed }>, status() → { at, bytes, files, failed } | null }
   function setPrefetch(o) { prefetch = o || null; refreshActs(); }
   function dlTitle() {
     if (dlBusy) return `미리 받는 중… ${dlBusy[0]} / ${dlBusy[1]}`;
-    return prefetch && prefetch.status() ? "미리 받음 (누르면 다시 받기)" : "미리 받기 — 일정 · 지도 · 파일을 기기에 받아 두면 통신 없이 열립니다";
+    const st = prefetch && prefetch.status();
+    if (st && st.failed) return `일부만 받음 — ${st.failed}개를 못 받았습니다 (누르면 다시 받기)`;
+    return st ? "미리 받음 (누르면 다시 받기)" : "미리 받기 — 일정 · 지도 · 파일을 기기에 받아 두면 통신 없이 열립니다";
   }
-  // 아이콘만: 공유 · 미리 받기(플랜 화면만, 받았으면 녹색) · 페이지 고정. PC는 헤더에, 휴대폰은 설정 창 1행에 (css가 고른다)
+  // 아이콘만: 공유 · 미리 받기(플랜 화면만, 다 받았으면 녹색 · 일부만 받았으면 주황) · 페이지 고정. PC는 헤더에, 휴대폰은 설정 창 1행에 (css가 고른다)
   function actsInner() {
-    const pinned = isPinnedHere(), bare = !opts.settingsPage;
+    const pinned = isPinnedHere(), bare = !opts.settingsPage, st = prefetch && prefetch.status();
     const b = (k, ic, title, cls) => `<button type="button" class="icon-btn pa ${cls || ""}" data-pa="${k}" title="${esc(title)}" aria-label="${esc(title)}">${icon(ic)}</button>`;
     return b("share", "share", "이 페이지 주소 공유")
-      + (!bare && prefetch ? b("dl", "download", dlTitle(), dlBusy ? "busy" : prefetch.status() ? "done" : "") : "")
+      + (!bare && prefetch ? b("dl", "download", dlTitle(), dlBusy ? "busy" : st ? (st.failed ? "part" : "done") : "") : "")
       + (!bare ? b("pin", "pin", pinned ? "고정됨 — 누르면 풀기 (다시 열면 기본 화면)" : "페이지 고정 — 다시 열 때 이 화면으로 시작 (하나만)", pinned ? "on" : "") : "");
   }
   const actsHtml = () => `<div class="pop-acts">${actsInner()}</div>`;
@@ -249,8 +251,11 @@ window.Shell = (function () {
       } else if (k === "dl" && prefetch && !dlBusy) {
         const pf = prefetch; dlBusy = [0, 0]; refreshActs(); toast("미리 받기를 시작했습니다");
         try {
-          await pf.run((d, t) => { dlBusy = [d, t]; app.querySelectorAll('[data-pa="dl"]').forEach(x => { x.title = dlTitle(); }); });
-          dlBusy = null; toast("미리 받았습니다 — 통신 없이도 열립니다");
+          const r = await pf.run((d, t) => { dlBusy = [d, t]; app.querySelectorAll('[data-pa="dl"]').forEach(x => { x.title = dlTitle(); }); });
+          dlBusy = null;
+          // 못 받은 것이 있으면 「받았다」고 하지 않는다 — 통신 없이 열었을 때 지도 · 파일 일부가 비어 보인다
+          if (r && r.failed) toast(`일부만 받았습니다 — ${r.failed}개를 받지 못했습니다. 통신이 좋은 곳에서 다시 눌러 주세요`, { ms: 6000 });
+          else toast("미리 받았습니다 — 통신 없이도 열립니다");
         } catch (e) { dlBusy = null; toast("미리 받지 못했습니다: " + (e.message || e)); }
         refreshActs();
       }
@@ -381,6 +386,24 @@ window.Shell = (function () {
   function telSearch(p) { return "https://www.google.com/search?q=" + encodeURIComponent(placeQuery(p) + " 電話番号"); }
   function dirLink(p) { return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(placeQuery(p))}&travelmode=driving`; }
   const fmtDate = (iso, withDow) => { if (!iso) return "—"; const d = new Date(iso + "T00:00:00"); const s = `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; return withDow ? s + "(" + "일월화수목금토"[d.getDay()] + ")" : s; };
+  // 오늘 날짜(YYYY-MM-DD), 한국 시간 기준 — 서류의 작성일 · 발행일 · 입금일 기본값.
+  // new Date().toISOString() 은 UTC 날짜라 한국 오전 9시 전에는 어제 날짜가 나온다
+  function todayIso() {
+    const p = {};
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).forEach(x => { p[x.type] = x.value; });
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+  /* CSV 글 만들기 (엑셀에서 한글이 깨지지 않게 맨 앞에 BOM). rows: [[칸, …], …]
+     글자 칸이 = + - @ (또는 탭 · 줄바꿈 문자)로 시작하면 엑셀이 수식으로 실행하므로 앞에 ' 를 붙여 글자로 읽히게 한다 —
+     고객이 적어 낸 이름 · 메모가 그대로 들어가는 파일이라 필요하다. 숫자 칸은 그대로 둔다 */
+  function csv(rows) {
+    const cell = v => {
+      let t = v == null ? "" : String(v);
+      if (typeof v === "string" && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    return "\ufeff" + rows.map(r => r.map(cell).join(",")).join("\r\n");
+  }
   const nights = p => Math.round((Date.parse(p.end_date) - Date.parse(p.start_date)) / 86400000);
   const STATUS = { draft: ["작성 중", ""], confirmed: ["확정", "p3"], done: ["종료", ""], cancelled: ["취소", "p5"] };
   // 플랜 대표색: 7가지(--pc1~7)를 출발일 순서대로 4칸씩 건너 돌려 쓴다 → 1 → 5 → 2 → 6 → 3 → 7 → 4 → 1 …
@@ -398,6 +421,6 @@ window.Shell = (function () {
     return { p: c, fill: `var(--pc${c}-fill)`, ink: `var(--pc${c}-ink)`, mid: `var(--pc${c}-mid)` };
   }
 
-  return { mount, setRail, setRailHref, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
-    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, setPlanOrder, isNarrow, readSettings, placeName, ck, telSearch };
+  return { mount, setRail, setRailHref, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, clearHome, setTitle, setPanel, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
+    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, todayIso, csv, nights, STATUS, planColor, setPlanOrder, readSettings, placeName, ck, telSearch };
 })();

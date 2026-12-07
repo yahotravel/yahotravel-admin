@@ -33,7 +33,10 @@ window.CustomerView = (function () {
     const M = T.meeting;
     const contacts = (T.contacts || []).filter(x => !x.tc);
     const ins = T.insurance || {};
-    const areaById = Object.fromEntries((T.areas || []).map(a => [a.id, a]));
+    // 가는 편 · 오는 편은 날짜로 가린다: 가장 이른 날 = 가는 편, 가장 늦은 날 = 오는 편 (팀마다 편이 달라 가는 편이 여럿일 수 있다).
+    //   날짜가 없거나 모두 같은 날이면 예전처럼 첫 줄만 가는 편
+    const fdates = (T.flights || []).map(f => f.date).filter(Boolean).sort(), goDate = fdates[0], backDate = fdates[fdates.length - 1];
+    const leg = (f, i) => goDate && goDate !== backDate ? (f.date === goDate ? "가는 편" : f.date === backDate ? "오는 편" : "항공편") : (i ? "오는 편" : "가는 편");
 
     el.innerHTML = `<div class="cust">
       <section class="hero" style="background:${c.fill};color:${c.ink}">
@@ -55,7 +58,7 @@ window.CustomerView = (function () {
         <div style="margin-top:4px">${icon("map-pin", "ic-14")} ${esc(M.place)}</div>
         ${M.note ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(M.note)}</div>` : ""}</div>` : ""}
       <div class="grid g2">${(T.flights || []).map((f, i) => `<div class="card">
-        <div class="muted" style="font-size:13px">${i ? "오는 편" : "가는 편"}${f.team ? " · " + esc(f.team) : ""} · ${fmtDate(f.date, true)} · ${esc(f.no)}</div>
+        <div class="muted" style="font-size:13px">${leg(f, i)}${f.team ? " · " + esc(f.team) : ""} · ${fmtDate(f.date, true)} · ${esc(f.no)}</div>
         <div class="flight-card"><div><div class="t">${f.dep}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${f.arr}</div>${esc(f.to)}</div></div></div>`).join("")}</div>
 
       <h2>${icon("calendar")} 일정 한눈에</h2>

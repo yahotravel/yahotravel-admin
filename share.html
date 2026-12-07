@@ -3,39 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="build" content="20261209v45">
+<meta name="build" content="20261209v47">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <title>여행 안내 — 야호트래블</title>
-<link rel="stylesheet" href="css/tokens.css?v=20261209v45">
-<link rel="stylesheet" href="css/app.css?v=20261209v45">
+<link rel="stylesheet" href="css/tokens.css?v=20261209v47">
+<link rel="stylesheet" href="css/app.css?v=20261209v47">
 </head>
 <body>
-<script src="js/config.js?v=20261209v45"></script>
-<script src="js/shell.js?v=20261209v45"></script>
-<script src="js/store.js?v=20261209v45"></script>
-<script src="js/views/customer.js?v=20261209v45"></script>
+<script src="js/config.js?v=20261209v47"></script>
+<script src="js/shell.js?v=20261209v47"></script>
+<script src="js/store.js?v=20261209v47"></script>
+<script src="js/views/customer.js?v=20261209v47"></script>
 <script>
-/* 고객 공유 화면: 주소 # 뒤의 토큰으로 고객용 정보만 받아 그린다 (로그인 없음, 레일 · 패널 없음). */
+/* 고객 공유 화면: 주소 # 뒤의 토큰으로 고객용 정보만 받아 그린다 (로그인 없음, 레일 · 패널 없음).
+   열지 못한 까닭을 셋으로 나눠 알린다 — 받아 오지 못함(통신: 다시 시도) / 주소가 죽음(바뀜 · 공유 끝) / 받았는데 그리지 못함(자료 문제: 회사에 알림) */
 (async function () {
   Shell.mount({ bare: true });
   const el = Shell.view();
   const token = location.hash.slice(1);
+  const TEL = "055-736-6068";
+  const fail = (title, text, retry) => {
+    Shell.setTitle("여행 안내");
+    el.innerHTML = '<div class="login"><div class="card"><h3>' + title + '</h3><p class="muted">' + text + '</p>'
+      + (retry ? '<button class="btn primary" onclick="location.reload()">다시 시도</button>' : "") + '</div></div>';
+  };
   el.innerHTML = '<div class="muted">불러오는 중…</div>';
+  let p = null;
   try {
     // 데모 링크(#demo)일 때만 데모 자료를 불러온다 — 실제 공유 화면에는 원가가 든 데모 파일을 싣지 않는다
     const DEMO_CODES = ["1116", "1208", "1210", "0112", "0119", "0131", "0212", "0214", "0224", "0412"];
     const dm = token === "demo" ? "0112" : (/^demo-(\d{4})$/.exec(token) || [])[1];
     const DEMO_FILES = DEMO_CODES.includes(dm) ? { [token]: "data/demo-" + dm + ".js" } : {};
-    if (DEMO_FILES[token] && /^(localhost|127.0.0.1)$/.test(location.hostname)) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = DEMO_FILES[token] + "?v=20261209v45"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-    const p = token ? await Store.sharedPlan(token) : null;
-    if (!p) throw new Error("none");
+    if (DEMO_FILES[token] && /^(localhost|127.0.0.1)$/.test(location.hostname)) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = DEMO_FILES[token] + "?v=20261209v47"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    p = token ? await Store.sharedPlan(token) : null;
+  } catch (e) {
+    console.error(e);
+    return fail("안내 페이지를 불러오지 못했습니다", "통신 상태를 확인한 뒤 다시 시도해 주세요. 계속 안 되면 야호트래블(" + TEL + ")로 문의해 주세요.", true);
+  }
+  // 받아 오기는 됐는데 내용이 없다 = 없는 주소이거나 공유를 껐다 (DB 함수 get_shared_plan 이 아무것도 주지 않는다)
+  if (!p) return fail("안내 페이지를 열 수 없습니다", "주소가 바뀌었거나 공유가 끝났습니다. 야호트래블(" + TEL + ")로 문의해 주세요.");
+  try {
     window.TRIP = p.itinerary;
     Shell.setTitle(p.title);
     CustomerView.render(el, p);
   } catch (e) {
-    Shell.setTitle("여행 안내");
-    el.innerHTML = '<div class="login"><div class="card"><h3>안내 페이지를 열 수 없습니다</h3><p class="muted">주소가 바뀌었거나 공유가 끝났습니다. 야호트래블(055-736-6068)로 문의해 주세요.</p></div></div>';
+    console.error(e);
+    fail("안내 페이지를 표시하지 못했습니다", "안내 자료에 문제가 있어 화면을 그리지 못했습니다. 야호트래블(" + TEL + ")로 알려 주시면 바로 고치겠습니다.");
   }
 })();
 </script>

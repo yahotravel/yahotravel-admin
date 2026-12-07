@@ -17,9 +17,10 @@ window.Offline = (function () {
   // 와이파이(또는 유선)인지 — 알 수 없는 기기(아이폰 · 데스크톱 등)는 false
   const onWifi = () => { const c = navigator.connection; return !!c && (c.type === "wifi" || c.type === "ethernet"); };
 
+  // failed: 마지막으로 받을 때 못 받은 개수 (0이면 다 받음)
   function status(id) {
     const x = (Store.snap().plans || {})[id];
-    return x && x.at ? { at: x.at, bytes: x.bytes || 0, files: x.files || 0 } : null;
+    return x && x.at ? { at: x.at, bytes: x.bytes || 0, files: x.files || 0, failed: x.failed || 0 } : null;
   }
 
   function prefBox(codes) {
@@ -28,7 +29,7 @@ window.Offline = (function () {
     return w < 999 ? { w, e, s, n } : null;
   }
 
-  // 화면 파일 + 지도 자료 주소
+  // 화면 파일 + 지도 자료 주소. 돌려주는 것: { list, missed } — missed 는 주소조차 알아내지 못한 묶음 수(도로 칸 목록을 못 받았을 때 1)
   async function siteUrls(p) {
     const T = p.itinerary || {}, v = window.SiteVersion;
     const urls = new Set([location.href.split("#")[0], "./", "./index.html", "manifest.webmanifest", "sw.js", window.APP_CONFIG.supabaseJs]);
@@ -38,8 +39,9 @@ window.Offline = (function () {
     (p.pref_codes || []).forEach(c => urls.add(`data/munis/${c}.js?v=${v}`));
     [p.code, T.roads].filter(Boolean).forEach(k => urls.add(`data/roads/${k}.js?v=${v}`));
     const bb = T.bbox || prefBox(p.pref_codes);
-    if (bb) (await TripMap.tileUrlsIn({ w: bb.w - 0.2, e: bb.e + 0.2, s: bb.s - 0.2, n: bb.n + 0.2 })).forEach(u => urls.add(u));
-    return [...urls].map(u => new URL(u, location.href).href);
+    const tiles = bb ? await TripMap.tileUrlsIn({ w: bb.w - 0.2, e: bb.e + 0.2, s: bb.s - 0.2, n: bb.n + 0.2 }) : [];
+    (tiles || []).forEach(u => urls.add(u));
+    return { list: [...urls].map(u => new URL(u, location.href).href), missed: tiles ? 0 : 1 };
   }
   // 파일: 홍보물 + 현장 서류 (증빙은 빼고, 고객이면 공개 서류만 — 고객용 자료는 이미 그렇게 걸러져 온다)
   function fileList(p) {
@@ -49,39 +51,43 @@ window.Offline = (function () {
   }
 
   const running = {};
-  /** 플랜 하나 미리 받기. onProgress(done, total) */
+  /** 플랜 하나 미리 받기. onProgress(done, total). 돌려주는 것: { bytes, files, total, failed } — failed 는 못 받은 개수 */
   function prefetchPlan(id, onProgress) {
     return running[id] || (running[id] = run(id, onProgress).finally(() => { delete running[id]; }));
   }
   async function run(id, onProgress) {
     if (!navigator.onLine) throw new Error("통신이 안 됩니다");
     const p = await Store.getPlan(id);
-    const urls = await siteUrls(p), files = Store.mode === "demo" ? [] : fileList(p);
-    const total = urls.length + files.length; let done = 0, bytes = 0, fileOk = 0;
+    const site = await siteUrls(p), urls = site.list, files = Store.mode === "demo" ? [] : fileList(p);
+    const total = urls.length + files.length; let done = 0, bytes = 0, fileOk = 0, failed = site.missed;
     const tick = () => { done++; if (onProgress) onProgress(done, total); };
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     const cache = window.caches ? await caches.open(CACHE) : null;
-    // 한 번에 4개씩
+    // 한 번에 4개씩. 하나 실패해도 나머지는 계속 받고, 못 받은 개수를 세어 끝에 알린다.
+    // 404 는 세지 않는다 — 그 플랜에 없는 자료(이동 경로 파일 등)라 다시 받아도 같다
     const queue = urls.slice();
     const worker = async () => { for (let u; (u = queue.shift());) {
       try {
         const r = await fetch(u, { cache: "no-cache" });
         if (r.ok) { const b = await r.clone().blob(); bytes += b.size; if (cache) await cache.put(u, r); }
-      } catch (e) { /* 하나 실패해도 계속 */ }
+        else if (r.status !== 404) failed++;
+      } catch (e) { failed++; }
       tick();
     } };
     await Promise.all([worker(), worker(), worker(), worker()]);
     for (const f of files) {
+      let got = false;
       try {
         let blob = await Store.cachedFile(f);
         if (!blob) { const u = await Store.fileUrl(f); const r = u && await fetch(u); if (r && r.ok) { blob = await r.blob(); await Store.storeFile(f, blob); } }
-        if (blob) { bytes += blob.size; fileOk++; }
-      } catch (e) { /* 다음 파일 */ }
+        if (blob) { bytes += blob.size; fileOk++; got = true; }
+      } catch (e) { /* 아래에서 센다 */ }
+      if (!got) failed++;
       tick();
     }
-    const ok = Store.snapPlan(p, { at: Date.now(), bytes, files: fileOk, end: p.end_date });
+    const ok = Store.snapPlan(p, { at: Date.now(), bytes, files: fileOk, failed, end: p.end_date });
     if (!ok) throw new Error("기기 저장 공간이 부족합니다");
-    return { bytes, files: fileOk, total };
+    return { bytes, files: fileOk, total, failed };
   }
 
   // 귀국 7일 뒤 지우기
@@ -103,6 +109,5 @@ window.Offline = (function () {
     }
   }
 
-  const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(b / 1024)) + "KB";
-  return { prefetchPlan, status, auto, cleanup, onWifi, fmtBytes };
+  return { prefetchPlan, status, auto };
 })();

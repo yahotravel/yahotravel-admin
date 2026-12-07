@@ -1,10 +1,12 @@
 /**
  * @file js/map.js
- * @description 행사 지도. Common GUI 「지도」의 두 방식을 한 카드에서 오간다.
- *   - 행정구역 보기(기본): 北海道 외곽선(N03) 위에 지역 묶음 표시와 일자별 동선. 바깥 서비스 없이 그린다(현장 통신이 약해도 보임).
+ * @description 행사 지도(일정 · 지금 탭). Common GUI 「지도」의 두 방식을 한 카드에서 오간다.
+ *   - 행정구역 보기(기본): 일본 도도부현 외곽선(data/japan.js, N03 가공) 위에 지역 묶음 표시 · 일자별 동선 · 큰길.
+ *     바깥 서비스 없이 그린다(현장 통신이 약해도 보임).
  *   - 지도 API 보기: Leaflet + OpenStreetMap. 장소 하나하나를 실제 좌표로 찍고 확대 · 이동할 수 있다. 처음 누를 때만 불러온다.
- *   한국 지도와 김해 방향 표시는 그리지 않는다. 큰길과 이동 경로는 data/roads/<코드>.js (OSM 가공)를 쓴다.
- *   쓰는 법: const m = TripMap.create(el, { onPick }); m.update({ day, car, focus });
+ *   큰길은 전국 도로 칸(data/roads/tiles — 보이는 범위만 받는다), 이동 경로는 플랜별 파일(data/roads/<코드>.js)을 쓴다. 둘 다 OSM 가공.
+ *   점 덜기(thinPath) · 이름표 자리(placeLabels) · 경계선(uniqueEdges) · 도로 칸은 지도 보기(overview.js) · 행사(events.js) · 미리 받기(offline.js)도 같이 쓴다.
+ *   쓰는 법: const m = TripMap.create(el, { onPick }); m.update({ day, car, focus }); 화면을 떠날 때 m.destroy();
  */
 window.TripMap = (function () {
   const T = () => window.TRIP;
@@ -23,18 +25,23 @@ window.TripMap = (function () {
     return [...ds].sort();
   }
 
-  // 큰길 · 이동 경로: data/roads/<코드>.js (OpenStreetMap 가공, 빌드 때 경로를 미리 계산) — 처음 볼 때만 불러온다
+  // 이동 경로: data/roads/<코드>.js (OpenStreetMap 가공, 만들 때 경로를 미리 계산) — 처음 볼 때만 불러온다
+  // 못 받았을 때: 통신이 끊긴 채였으면 기억하지 않아 다음에 그릴 때 다시 받는다. 통신 중이었으면 그 플랜에 경로 파일이 없는 것으로 보고
+  //   이 창에서는 다시 묻지 않되(없는 파일을 지도를 열 때마다 묻지 않게), 통신이 돌아오면(online) 그 기록을 지운다
   const roadsKey = () => T().roads || T()._code;
   const roads = () => (window.TRIP_ROADS || {})[roadsKey()];
-  const roadLoads = {};
+  const roadLoads = {}, roadMiss = new Set();
   function loadRoads(key) {
     const k = key || roadsKey();
     if (!k || (window.TRIP_ROADS || {})[k]) return Promise.resolve(!!k);
     return roadLoads[k] = roadLoads[k] || new Promise(res => {
       const s = document.createElement("script"); s.src = `data/roads/${k}.js?v=${window.SiteVersion}`;
-      s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s);
+      s.onload = () => res(true);
+      s.onerror = () => { s.remove(); if (navigator.onLine) roadMiss.add(k); else delete roadLoads[k]; res(false); };
+      document.head.appendChild(s);
     });
   }
+  addEventListener("online", () => { roadMiss.forEach(k => { delete roadLoads[k]; }); roadMiss.clear(); });
   function movePath(it) {
     const pl = T().places, seq = [it.from, it.via, it.to].filter(Boolean);
     const r = roads() && roads().routes[seq.join(">")];
@@ -147,48 +154,54 @@ window.TripMap = (function () {
    * 1°×1° 칸. main = 고속 · 국도, detail = 주요지방도. 보이는 범위의 칸만 받고, 받은 칸은 기억해 둔다.
    * 여유 있을 때 main 칸을 전부 미리 받아 둔다(서비스 워커가 저장 → 다음부터 통신 없이). */
   const TILE_DIR = "data/roads/tiles";
-  let tileIndex = null;
+  const TILE_RETRY_MS = 30000;   // 못 받은 목록 · 칸은 이 시간 동안 다시 묻지 않는다 (통신이 돌아오면 바로 묻는다)
+  let tileIndex = null, indexFailAt = 0;
   const tileData = { main: new Map(), detail: new Map() }, tileLoads = {};
   // 칸 주소의 판 번호는 도로 자료를 새로 만들 때만 바뀐다(index.json의 ver) — 사이트를 고쳐 올려도 받아 둔 칸은 그대로 쓴다
   let tileVer = "";
   const tileUrl = (lvl, k) => `${TILE_DIR}/${lvl}/${k}.json?v=${tileVer}`;
+  // 칸 목록(index.json). 못 받았으면 빈 목록으로 그리되(도로 없이) 기억하지 않는다 — 기억해 두면 통신이 돌아와도 창을 닫을 때까지 도로가 안 나온다
+  const NO_INDEX = { tile: 1, main: {}, detail: {} };
   function loadIndex() {
-    return tileIndex || (tileIndex = fetch(`${TILE_DIR}/index.json?v=${window.SiteVersion}`).then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(ix => { ix = ix || { tile: 1, main: {}, detail: {} }; tileVer = ix.ver || ""; noTiles = !Object.keys(ix.main).length; return ix; }));
-  }
-  // 임시: 전국 도로 칸(data/roads/tiles)을 아직 못 만들었으면 플랜별 도로 파일(data/roads/<code>.js)의 도로선을 쓴다.
-  // 칸을 만들어 index.json이 생기면 저절로 칸 쪽으로 넘어간다
-  let noTiles = false;
-  const LVL_CLS = { main: ["m", "t"], detail: ["p"] };
-  function planLines(lvl) {
-    const out = [];
-    for (const r of Object.values(window.TRIP_ROADS || {})) for (const l of r.lines || []) if (LVL_CLS[lvl].includes(l[0])) out.push(l);
-    return out;
+    if (tileIndex) return tileIndex;
+    if (Date.now() - indexFailAt < TILE_RETRY_MS) return Promise.resolve(NO_INDEX);
+    const p = tileIndex = fetch(`${TILE_DIR}/index.json?v=${window.SiteVersion}`)
+      .then(r => { if (!r.ok) throw new Error("index " + r.status); return r.json(); })
+      .then(ix => { tileVer = ix.ver || ""; return ix; })
+      .catch(() => { if (tileIndex === p) tileIndex = null; indexFailAt = Date.now(); return NO_INDEX; });
+    return p;
   }
   function tileKeys(bb, ix) {
     const t = ix.tile || 1, ks = [];
     for (let y = Math.floor(bb.s / t) * t; y < bb.n; y += t) for (let x = Math.floor(bb.w / t) * t; x < bb.e; x += t) ks.push(`${y}_${x}`);
     return ks;
   }
-  // 범위 bb({w,e,s,n})의 칸을 받는다. 다 받으면 true (새로 받은 칸이 있었는지)
+  // 범위 bb({w,e,s,n})의 칸을 받는다. 새로 받은 칸이 하나라도 있을 때만 true — 부른 쪽은 그때만 다시 그린다.
+  // 못 받은 칸은 TILE_RETRY_MS 동안 다시 묻지 않는다: "받았다"고 돌려주면 통신이 없을 때 받기 → 다시 그리기를 끝없이 되풀이한다
+  const tileFail = {};
+  addEventListener("online", () => { indexFailAt = 0; Object.keys(tileFail).forEach(k => { delete tileFail[k]; }); });   // 통신이 돌아오면 다음에 그릴 때 바로 다시 묻는다
   async function loadTiles(bb, lvl) {
-    const ix = await loadIndex();
-    const need = tileKeys(bb, ix).filter(k => ix[lvl][k] && !tileData[lvl].has(k));
-    await Promise.all(need.map(k => tileLoads[lvl + k] || (tileLoads[lvl + k] = fetch(tileUrl(lvl, k)).then(r => r.json())
-      .then(ls => { tileData[lvl].set(k, ls); }).catch(() => { delete tileLoads[lvl + k]; }))));
-    return need.length > 0;
+    const ix = await loadIndex(), now = Date.now();
+    const need = tileKeys(bb, ix).filter(k => ix[lvl][k] && !tileData[lvl].has(k) && !(tileFail[lvl + k] > now));
+    await Promise.all(need.map(k => tileLoads[lvl + k] || (tileLoads[lvl + k] = fetch(tileUrl(lvl, k))
+      .then(r => { if (!r.ok) throw new Error("tile " + r.status); return r.json(); })
+      .then(ls => { tileData[lvl].set(k, ls); })
+      .catch(() => { tileFail[lvl + k] = Date.now() + TILE_RETRY_MS; })
+      .finally(() => { delete tileLoads[lvl + k]; }))));
+    return need.some(k => tileData[lvl].has(k));
   }
-  // 미리 받기(js/offline.js): 범위 bb에 걸친 칸 주소 전부 (main · detail, 목록 index.json 포함)
+  // 미리 받기(js/offline.js): 범위 bb에 걸친 칸 주소 전부 (main · detail, 목록 index.json 포함). 목록을 못 받았으면 null
   async function tileUrlsIn(bb) {
-    const ix = await loadIndex(), ks = tileKeys(bb, ix);
+    indexFailAt = 0;   // 사람이 누른 받기라 잠깐 쉬는 시간 없이 바로 다시 묻는다
+    const ix = await loadIndex(); if (ix === NO_INDEX) return null;
+    const ks = tileKeys(bb, ix);
     return [`${TILE_DIR}/index.json?v=${window.SiteVersion}`, ...["main", "detail"].flatMap(l => ks.filter(k => ix[l] && ix[l][k]).map(k => tileUrl(l, k)))];
   }
   // 지금 기억하고 있는 칸 중 bb에 걸친 선 (그리기는 동기로)
   function linesIn(bb, lvl) {
-    if (!tileIndex) return [];
-    if (noTiles) return planLines(lvl);
-    const ix = { tile: 1 }, out = [];
-    tileKeys(bb, ix).forEach(k => { const ls = tileData[lvl].get(k); if (ls) for (const l of ls) out.push(l); });
+    const out = [];
+    if (!tileData[lvl].size) return out;
+    tileKeys(bb, { tile: 1 }).forEach(k => { const ls = tileData[lvl].get(k); if (ls) for (const l of ls) out.push(l); });
     return out;
   }
   // 여유 있을 때 main 칸 전부 미리 받기 — 한 번에 하나씩, 화면이 한가할 때만
@@ -197,6 +210,7 @@ window.TripMap = (function () {
     if (prefetching) return; prefetching = true;
     const idle = window.requestIdleCallback || (f => setTimeout(f, 300));
     loadIndex().then(ix => {
+      if (ix === NO_INDEX) { prefetching = false; return; }   // 목록을 못 받았다 — 다음에 지도를 열 때 다시
       const keys = Object.keys(ix.main).filter(k => !tileData.main.has(k));
       const step = () => { const k = keys.shift(); if (!k) return;
         idle(() => { if (tileData.main.has(k) || tileLoads["main" + k]) return step();
@@ -230,7 +244,7 @@ window.TripMap = (function () {
     const svg = el.querySelector("svg.map");
     const tip = el.querySelector(".map-tip");
     const host = el.querySelector(".leaflet-host");
-    let leaflet = null, lLayers = null;
+    let leaflet = null, lLayers = null, gone = false;
 
     el.querySelector(".map-ctrl").addEventListener("click", e => {
       const b = e.target.closest("[data-m]"); if (!b) return;
@@ -250,8 +264,11 @@ window.TripMap = (function () {
         state.focus = null; view.z = 1; view.tx = 0; view.ty = 0; if (options.onReset) options.onReset(); redraw(true);
       }
     });
-    document.addEventListener("keydown", e => { if (e.key === "Escape" && state.full) el.querySelector('[data-m="full"]').click(); });
-    new ResizeObserver(() => { if (state.mode === "svg") drawSvg(); else if (leaflet) leaflet.invalidateSize(); }).observe(el.querySelector(".map-body"));
+    // 문서에 거는 단축키 · 크기 지켜보기는 destroy() 에서 거둔다 (안 거두면 지도를 열 때마다 하나씩 쌓인다)
+    const onKey = e => { if (e.key === "Escape" && state.full) el.querySelector('[data-m="full"]').click(); };
+    document.addEventListener("keydown", onKey);
+    const sizeWatch = new ResizeObserver(() => { if (state.mode === "svg") drawSvg(); else if (leaflet) leaflet.invalidateSize(); });
+    sizeWatch.observe(el.querySelector(".map-body"));
 
     /* ---------- 확대 · 이동 (행정구역 보기) — 휠 · 두 손가락 · 끌기 · +/- 버튼. 글자 · 점 크기는 그대로 ---------- */
     const view = { z: 1, tx: 0, ty: 0 };
@@ -384,6 +401,7 @@ window.TripMap = (function () {
     }
     function drawApi(fit) {
       loadLeaflet().then(() => {
+        if (gone) return;   // 불러오는 사이에 화면을 떠났다
         if (!leaflet) {
           leaflet = L.map(host, { zoomControl: true, attributionControl: true });
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(leaflet);
@@ -427,7 +445,13 @@ window.TripMap = (function () {
     prefetchMain();                                                      // 여유 있을 때 전국 고속 · 국도 칸 미리 받기
     return {
       update(o) { const dayChanged = "day" in o && o.day !== state.day; Object.assign(state, o); redraw(dayChanged); },
-      get state() { return state; }
+      get state() { return state; },
+      // 화면을 떠날 때 부른다: 문서 단축키 · 크기 지켜보기 · 다시 그리기 예약 · 실제 지도(Leaflet)를 거둔다
+      destroy() {
+        gone = true;
+        document.removeEventListener("keydown", onKey); sizeWatch.disconnect(); clearTimeout(settle);
+        if (leaflet) { try { leaflet.remove(); } catch (e) { /* 이미 치워짐 */ } leaflet = null; }
+      }
     };
   }
 
@@ -442,5 +466,5 @@ window.TripMap = (function () {
     }).join("");
   }
 
-  return { create, get AREAS() { return AREAS_OF(); }, areaOf, loadRoads, roadPaths, movePath, thinPath, uniqueEdges, loadTiles, tileUrlsIn, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, shortName, placeLabels, toSegs };
+  return { create, loadRoads, roadPaths, movePath, thinPath, uniqueEdges, loadTiles, tileUrlsIn, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, shortName, placeLabels, toSegs };
 })();

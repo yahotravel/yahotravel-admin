@@ -2,7 +2,8 @@
  * @file js/views/docs.js
  * @description 관리자 서류: 화면에서 만들어 바로 인쇄(PDF 저장)한다. 「발행 기록 남기기」를 누르면 번호를 매겨 plan_documents 에 남긴다.
  *   견적서 · 여행계약서(확정서) · 항공 명단 · 보험 명단 · 객실 배정표 · 정산서 · 영수증 · 현지 업체 인보이스 대장
- *   명단 3종은 CSV 로도 내려받는다 (항공사 · 보험사 · 호텔 전달용).
+ *   명단 3종은 CSV 로도 내려받는다 (항공사 · 보험사 · 호텔 전달용, Shell.csv).
+ *   발행 번호는 <종류 글자><YYMMDD>-<플랜 코드>-<그 종류의 몇 번째>. 같은 번호는 DB 가 받지 않는다(doc_no · receipt_no 고유).
  */
 window.Docs = (function () {
   const { esc, icon, won, yen, num, fmtDate, nights } = Shell;
@@ -24,12 +25,11 @@ window.Docs = (function () {
   const PREFIX = { quote: "Q", contract: "C", roster_air: "LA", roster_ins: "LI", rooming: "RM", settlement: "S", receipt: "R", invoice: "IV" };
   const CANCEL = [["여행 개시 30일 전까지", "계약금 전액 환급"], ["여행 개시 29일 ~ 20일 전", "여행요금의 10%"], ["여행 개시 19일 ~ 10일 전", "여행요금의 15%"],
     ["여행 개시 9일 ~ 8일 전", "여행요금의 20%"], ["여행 개시 7일 ~ 1일 전", "여행요금의 30%"], ["여행 당일 통보 또는 연락 없이 불참", "여행요금의 50%"]];
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => Shell.todayIso();   // 한국 날짜 — 작성일 · 발행일 · 발행 번호에 쓴다
   const coBlock = () => `<div class="co"><b>${CO.name}</b> · 대표 ${CO.ceo}<br>사업자등록번호 ${CO.bizNo} · ${CO.tourNo}<br>${CO.addr}<br>전화 ${CO.tel} · ${CO.email}<br><span class="small">${CO.guarantee}</span></div>`;
   const period = p => `${fmtDate(p.start_date, true)} ~ ${fmtDate(p.end_date, true)} (${nights(p)}박 ${nights(p) + 1}일)`;
   const hotelsOf = T => (T.days || []).filter(d => d.hotel).map(d => ({ d: d.d, date: (T.dateLabels || [])[d.d - 1], h: T.places[d.hotel] }));
 
-  function csv(rows) { return "﻿" + rows.map(r => r.map(v => { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(",")).join("\r\n"); }
   function download(name, text) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -137,19 +137,25 @@ window.Docs = (function () {
         ${Store.mode === "demo" && ["roster_air", "roster_ins", "rooming", "receipt"].includes(kind) ? '<span class="badge est">데모 — 가짜 명단</span>' : ""}</div>
       <div class="doc">${body}</div>`;
     el.querySelector("#print").onclick = () => window.print();
-    if (csvRows) el.querySelector("#csv").onclick = () => download(csvName, csv(csvRows));
+    if (csvRows) el.querySelector("#csv").onclick = () => download(csvName, Shell.csv(csvRows));   // 수식으로 읽힐 칸은 글자로 바꿔 준다
     const iss = el.querySelector("#issue");
     if (iss) iss.onclick = async () => {
+      iss.disabled = true;   // 저장이 끝나기 전에 또 누르면 같은 번호로 두 번 발행된다
       const ymd = today().slice(2).replace(/-/g, "");
       const no = `${PREFIX[kind]}${ymd}-${plan.code}-${String(issued.filter(x => x.kind === kind).length + 1).padStart(2, "0")}`;
       try {
         if (pay && !pay.receipt_no) await Store.savePayment(plan.id, { ...pay, receipt_no: no });
         await Store.addDocument(plan.id, { kind, doc_no: pay && pay.receipt_no ? pay.receipt_no + "-" + (mine.length + 1) : no, issued_on: today(), title: K[2] + (pay ? " · " + pay.payer : ""),
           payload: { payment_id: pay ? pay.id : null, revenue: C.revenue, cost: C.foreCost, profit: C.foreProfit, price: fin.price_per_person, pax: plan.pax, members: ["roster_air", "roster_ins", "rooming"].includes(kind) ? mem.length : undefined } });
-        Shell.toast("발행 기록을 남겼습니다"); render(el, plan, rest);
-      } catch (e) { Shell.toast(e.message); }
+        Shell.toast("발행 기록을 남겼습니다");
+        if (iss.isConnected) render(el, plan, rest);   // 저장하는 사이 다른 화면으로 갔으면 그 화면을 덮지 않는다
+      } catch (e) {
+        iss.disabled = false;
+        // 23505 = 같은 번호가 이미 있다 (다른 사람이 방금 발행했거나, 이 화면을 연 뒤 기록이 늘었다)
+        Shell.toast(e.code === "23505" ? "같은 번호의 발행 기록이 이미 있습니다 — 새로 고친 뒤(F5) 다시 발행해 주세요" : e.message, { ms: 6000 });
+      }
     };
   }
 
-  return { render, KINDS, CO };
+  return { render, KINDS };
 })();

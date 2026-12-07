@@ -1,8 +1,13 @@
-/* 행사 (레일 「행사」 · #/events/YYYY-MM)
- * 머리줄(맨 위 줄) 가운데 한 줄: [YYYY MM] [국기 = 한글 / 일본어 보기 바꾸기] [거르기]
- *   연월을 누르면 달 고르기 보드(연도 ‹ ›, 12개월, 이번 달로, 닫기), 거르기를 누르면 기간 · 성격 보드.
- * 본문: 일본 도도부현 지도(그달 행사가 많을수록 짙은 주황) + 그달 행사 목록, 아래에 올해 · 작년 1년 보기.
- * 자료: data/events-jp.js (tools/events-jp.mjs 로 만듦 — 지자체 오픈데이터 + 큰 행사 수작업 목록). 처음 열 때만 불러온다. */
+/**
+ * @file js/views/events.js
+ * @description 행사 (레일 「행사」 · #/events/YYYY-MM) — 일본 지역 행사를 달별로 본다.
+ *   머리줄(맨 위 줄) 가운데 한 줄: [YYYY MM] [국기 = 한글 / 일본어 보기 바꾸기] [거르기]
+ *     연월을 누르면 달 고르기 보드(연도 ‹ ›, 12개월, 이번 달로, 닫기), 거르기를 누르면 기간 · 성격 보드.
+ *   본문: 일본 도도부현 지도(그달 행사가 많을수록 짙은 주황) + 그달 행사 목록, 아래에 올해 · 작년 1년 보기.
+ *   자료: data/events-jp.js (tools/events-jp.mjs 로 만듦 — 지자체 오픈데이터 + 큰 행사 수작업 목록). 처음 열 때만 불러온다.
+ *   같이 쓰는 것: 지도 투영 · 도도부현 이름 · 휴일 표시(overview.js), 경계선 · 점 덜기(map.js), 공통 도구(shell.js).
+ *   내보내는 것: EventsView.render(el, { ym }) — 화면을 떠날 때 부를 치우기 함수를 돌려준다.
+ */
 window.EventsView = (function () {
   const { esc, icon } = Shell;
   const DAY = 86400000;
@@ -16,7 +21,10 @@ window.EventsView = (function () {
     if (window.JP_EVENTS) return Promise.resolve();
     return loading || (loading = new Promise(res => {
       const s = document.createElement("script"); s.src = `data/events-jp.js?v=${window.SiteVersion}`;
-      s.onload = res; s.onerror = res; document.head.appendChild(s);
+      s.onload = res;
+      // 못 받았으면 기억하지 않는다 — 다시 시도를 누르거나 이 화면을 다시 열면 새로 받는다
+      s.onerror = () => { s.remove(); loading = null; res(); };
+      document.head.appendChild(s);
     }));
   }
 
@@ -127,7 +135,12 @@ window.EventsView = (function () {
     el.innerHTML = `<div class="empty" style="margin:20px">행사 자료를 불러오는 중…</div>`;
     await loadData();
     if (!el.isConnected) return null;
-    if (!window.JP_EVENTS) { el.innerHTML = `<div class="note-box warn">행사 자료(data/events-jp.js)가 없습니다 — tools/events-jp.mjs 로 만드세요</div>`; return null; }
+    if (!window.JP_EVENTS) {
+      el.innerHTML = `<div class="note-box warn" style="margin:20px">행사 자료를 불러오지 못했습니다 — 통신 상태를 확인한 뒤 다시 시도해 주세요.
+        <div style="margin-top:10px"><button class="btn sm" id="ev-retry">다시 시도</button></div></div>`;
+      el.querySelector("#ev-retry").onclick = () => App.refresh();
+      return null;
+    }
     days = byDay();
     // 머리줄: 왼쪽 「행사」 글자 자리에 [‹ YYYY MM ›] [국기], 오른쪽 맨 앞에 [거르기]. 보드 둘은 머리줄 아래로 펼친다
     // 다른 화면으로 가면 dispose(아래 return)가 모두 치운다

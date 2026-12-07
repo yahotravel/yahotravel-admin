@@ -1,10 +1,12 @@
 /**
  * @file js/views/overview.js
  * @description 레일 세 화면: 플랜 목록 · 달력 · 지도.
- *   - 플랜: 출발일 늦은 것부터(시간 역순).
- *   - 달력: 플랜 기간을 날짜를 넘어 이어지는 줄로 그린다. 주가 바뀌면 줄을 다음 주 줄에서 이어 그린다. 색은 플랜 색.
- *   - 지도: 일본 도도부현. 좌우 버튼으로 플랜을 넘기면 그 플랜이 다니는 도도부현을 플랜 색으로 칠하고,
- *     그 지역으로 확대해 방문 시정촌(경계 자료가 있으면 경계, 없으면 지역 표시)을 보여 준다.
+ *   - 플랜(plans): 출발일 늦은 것부터(시간 역순). 패널의 연 · 월 묶음 목록(panelList)도 여기서 만든다.
+ *   - 달력(calendar): 한 해를 월(세로) × 일(가로) 표로 그리고, 플랜 기간을 칸마다 플랜 색으로 칠해 대표 이름을 한 글자씩 쓴다.
+ *     한국 · 일본 휴일 표시는 켜고 끌 수 있다. #/calendar/<id> 로 열면 그 플랜을 강조한다.
+ *   - 지도(japan): 일본 전체 지도와 확대 지도. 플랜을 고르면 그 플랜이 다니는 도도부현을 플랜 색으로 칠하고,
+ *     그 지역으로 확대해 방문 시정촌 경계 · 큰길 · 이동 경로를 보여 준다. #/map/g/<연 또는 연-월> 은 그 기간 플랜을 한꺼번에.
+ *   - 행사 화면(events.js)이 지도 투영 · 휴일 표시 등을 같이 쓴다(맨 아래 내보내는 목록).
  */
 window.Overview = (function () {
   const { esc, icon, fmtDate, nights, STATUS, planColor } = Shell;
@@ -96,7 +98,7 @@ window.Overview = (function () {
     + "기후 시즈오카 아이치 미에 시가 교토 오사카 효고 나라 와카야마 돗토리 시마네 오카야마 히로시마 야마구치 도쿠시마 가가와 에히메 고치 후쿠오카 사가 나가사키 구마모토 오이타 미야자키 가고시마 오키나와").split(" ");
   function summaryLines(p) {
     const who = (p.leader_name || "").trim();
-    // 대표자 칸은 저장된 그대로(「순영님」 · 단체명) 보이고, 비었으면 단체명
+    // 대표자 칸은 저장된 그대로(「○○님」 · 단체명) 보이고, 비었으면 단체명
     const l1 = [who || (p.group_name || "").trim(), (p.theme || "").trim()].filter(Boolean).join(" ") || p.title;
     const l2 = (p.area_label || "").trim() || (p.pref_codes || []).map(c => PREF_KO[+c - 1] || window.JAPAN_PREFS?.[c]?.name).filter(Boolean).join(" · ") || "위치 미정";
     return [l1, l2, dateSpan(p)];
@@ -199,10 +201,10 @@ window.Overview = (function () {
   const ygShow = (() => { try { return Object.assign({ kr: true, jp: true, names: true }, JSON.parse(localStorage.getItem(YG_SHOW_KEY) || "{}")); } catch (e) { return { kr: true, jp: true, names: true }; } })();
   // 플랜 칸에 쓰는 대표 이름 — 첫날부터 한 칸에 한 글자, 남는 칸은 비운다
   //   규칙: 대표자(없으면 단체명)에서 괄호를 빼고, 낱말 「일행 · 가족 · 지인」은 뺀다.
-  //         칸 수(여행 일수)보다 길면 낱말이 잘리지 않게 들어가는 낱말까지만(세무사님 가족 → 세무사님, 대호님 지인(골프) → 대호님).
+  //         칸 수(여행 일수)보다 길면 낱말이 잘리지 않게 들어가는 낱말까지만(○○님 가족 → ○○님, △△님 지인(골프) → △△님).
   //         첫 낱말부터 안 들어가면 그 낱말을 칸 수만큼 자른다.
   //   예외: 규칙으로 나오지 않는 이름은 플랜 코드로 정한다(PLAN_SHORT).
-  const PLAN_SHORT = { "0224": "해수온천" };   // 거제도해수보양온천 회장님 일행
+  const PLAN_SHORT = { "0224": "해수온천" };   // 단체명이 길어 규칙으로는 알아볼 이름이 나오지 않는 플랜
   const NAME_DROP = new Set(["일행", "가족", "지인"]);
   function planName(p) {
     if (PLAN_SHORT[p.code]) return PLAN_SHORT[p.code];
@@ -353,11 +355,15 @@ window.Overview = (function () {
   }
 
   // 시정촌 경계는 도도부현별 파일(data/munis/NN.js)을 처음 볼 때만 불러온다
-  const loaded = {};
+  // 못 받은 것은 기억하지 않는다(다음에 지도를 그릴 때 다시 받는다) — 47개 도도부현 파일이 모두 있으므로 못 받았다면 통신 문제다.
+  // muniMiss: 지금 못 받은 채인 도도부현 — 확대 지도가 이것을 보고 안내를 띄운다
+  const loaded = {}, muniMiss = new Set();
   function loadMunis(codes) {
     return Promise.all((codes || []).map(c => loaded[c] || (loaded[c] = new Promise(res => {
       const s = document.createElement("script"); s.src = `data/munis/${c}.js?v=${window.SiteVersion}`;
-      s.onload = res; s.onerror = res; document.head.appendChild(s);
+      s.onload = () => { muniMiss.delete(c); res(true); };
+      s.onerror = () => { s.remove(); delete loaded[c]; muniMiss.add(c); res(false); };
+      document.head.appendChild(s);
     }))));
   }
 
@@ -524,7 +530,7 @@ window.Overview = (function () {
     }
     // 시정촌 경계는 보일 듯 말 듯 약하게, 도도부현 경계는 그 위에 보통 굵기로
     out += `<path class="jp-edge muni" d="${muniEdges}"/><path class="jp-edge" d="${edges}"/>`;
-    if (!munis.length) note = `<div class="muted" style="position:absolute;left:12px;bottom:10px;font-size:11px">시정촌 경계 자료를 아직 넣지 않아 방문 지역을 점으로 표시합니다</div>`;
+    if (p.pref_codes.some(c => muniMiss.has(c))) note = `<div class="muted" style="position:absolute;left:12px;bottom:10px;font-size:11px">시정촌 경계를 불러오지 못했습니다 — 통신 상태를 확인한 뒤 지도를 다시 열어 주세요</div>`;
     // 큰길: 전국 도로 칸(고속 · 국도)에서 화면 범위만. 주요지방도는 많이 확대했을 때만
     const vb = zoomView(P, W, H);
     out += TripMap.roadPaths(TripMap.linesIn(vb, "main").concat(detail ? TripMap.linesIn(vb, "detail") : []), P, W, H, detail ? TripMap.ALL_ROADS : TripMap.MAIN_ROADS);

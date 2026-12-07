@@ -11,6 +11,7 @@ window.Store = (function () {
   const DEMO_KEY = "yaho_admin_demo_v1";        // localStorage: 데모에서 고친 내용
   const DEMO_ROLE_KEY = "yaho_admin_demo_role_v1";
   let sb = null, user = null, profile = null, mode = null, myPlans = null, offline = false;
+  let myPlansErr = null;   // 참가 여행을 조회하다 난 오류(통신 등) — 「참가한 여행이 없다」와 구분해 알리려고 남긴다 (state().lookupFailed)
 
   /* ---------- 미리 받은 자료 (js/offline.js가 채운다) ----------
    * localStorage yaho_admin_offline_v1 = { who: 로그인한 사람(역할 · 이름), plans: { <id>: { plan, at, bytes, files, end } } }
@@ -109,10 +110,10 @@ window.Store = (function () {
     const c = await client();
     const rows = check(await c.from("staff_profiles").select("id, display_name, role, is_active").eq("id", user.id));
     profile = rows[0] || null;
-    myPlans = null;
+    myPlans = null; myPlansErr = null;
     // 직원이 아니면: 참가 고객인지 (plan_members.email = 인증된 로그인 이메일) — 참가한 플랜만 고객용 범위로 받는다
     if (!profile || !profile.is_active) {
-      try { myPlans = check(await c.rpc("get_my_plans")) || []; } catch (e) { myPlans = []; }
+      try { myPlans = check(await c.rpc("get_my_plans")) || []; } catch (e) { myPlans = []; myPlansErr = e; }
     }
   }
   async function signIn(email, password) {
@@ -124,7 +125,7 @@ window.Store = (function () {
   }
   async function signOut() {
     if (mode === "live") { try { await (await client()).auth.signOut(); } catch (e) { /* 이미 끊김 */ } }
-    user = null; profile = null; mode = null; myPlans = null; offline = false; sessionStorage.removeItem(MODE_KEY);
+    user = null; profile = null; mode = null; myPlans = null; myPlansErr = null; offline = false; sessionStorage.removeItem(MODE_KEY);
     await clearOffline();   // 이 기기에 받아 둔 일정 · 파일도 지운다
   }
   function startDemo() { sessionStorage.setItem(MODE_KEY, "demo"); mode = "demo"; return state(); }
@@ -135,7 +136,8 @@ window.Store = (function () {
     return myPlans && myPlans.length ? "customer" : null;
   }
   function state() {
-    return { mode, role: role(), name: mode === "demo" ? "데모" : profile ? profile.display_name : user ? user.email : null, email: user ? user.email : null, isStaffUser: !!profile, isCustomer: role() === "customer" };
+    return { mode, role: role(), name: mode === "demo" ? "데모" : profile ? profile.display_name : user ? user.email : null, email: user ? user.email : null, isStaffUser: !!profile, isCustomer: role() === "customer",
+      lookupFailed: !!myPlansErr };   // 참가 여행 조회 실패 — 화면은 「여행 없음」 대신 「확인하지 못했습니다 · 다시 시도」를 보여 준다
   }
   const isOffice = () => ["admin", "staff"].includes(role());
   const isCustomer = () => role() === "customer";
@@ -181,9 +183,20 @@ window.Store = (function () {
     if (!rows[0]) throw new Error("not found");
     return rows[0];
   }
-  async function savePlan(id, patch) {
+  // readAt: 화면이 읽었던 updated_at. 주면 그 뒤로 아무도 고치지 않았을 때만 저장한다 —
+  //   일정(itinerary)처럼 통째로 덮어쓰는 칸이 그 사이 남이 고친 내용을 지우지 않게 한다.
+  // 저장된 줄을 돌려준다(새 updated_at 포함). 부른 쪽은 화면 사본에 그대로 덮어써 내용 · 시각을 함께 맞춘다.
+  // 고친 줄이 없으면(남이 먼저 고침 · 권한 없음 · 지워짐) 조용히 넘어가지 않고 오류를 낸다
+  async function savePlan(id, patch, readAt) {
     if (mode === "demo") { Object.assign(demoOf(id).plan, patch); demoSave(); return demoOf(id).plan; }
-    return check(await (await client()).from("plans").update(patch).eq("id", id).select("*"))[0];
+    const c = await client();
+    let q = c.from("plans").update(patch).eq("id", id);
+    if (readAt) q = q.eq("updated_at", readAt);
+    const row = check(await q.select("*"))[0];
+    if (row) return row;
+    const cur = readAt ? check(await c.from("plans").select("updated_at").eq("id", id))[0] : null;
+    if (cur && cur.updated_at !== readAt) throw new Error("그 사이 다른 곳에서 이 플랜을 고쳤습니다 — 저장하지 않았습니다. 새로 고친 뒤(F5) 다시 해 주세요");
+    throw new Error("저장하지 못했습니다 — 권한이 없거나 지워진 플랜입니다");
   }
   async function createPlan(row) {
     if (mode === "demo") { const id = uid(); demoDb().push({ plan: { id, share_token: uid(), share_enabled: false, ...row }, finance: { fx: 9, price_per_person: 0, items: [] }, members: [], secrets: {}, payments: [], documents: [] }); demoSave(); return demoOf(id).plan; }
@@ -192,9 +205,15 @@ window.Store = (function () {
     check(await c.from("plan_finance").insert({ plan_id: p.id }));
     return p;
   }
+  // 새 주소로 바꾼 플랜 줄을 돌려준다 — 주소를 바꾸면 updated_at 도 바뀌므로, 화면 사본이 내용 · 시각 모두 최신이 되게 통째로 다시 읽는다
+  //   (시각만 맞추면 그 사이 남이 고친 일정을 모른 채 savePlan 의 충돌 검사를 지나가 버린다)
   async function rotateShare(id) {
-    if (mode === "demo") { demoOf(id).plan.share_token = uid(); demoSave(); return demoOf(id).plan.share_token; }
-    return check(await (await client()).rpc("rotate_plan_share_token", { p_plan: id }));
+    if (mode === "demo") { demoOf(id).plan.share_token = uid(); demoSave(); return demoOf(id).plan; }
+    const c = await client();
+    check(await c.rpc("rotate_plan_share_token", { p_plan: id }));
+    const row = check(await c.from("plans").select("*").eq("id", id))[0];
+    if (!row) throw new Error("not found");
+    return row;
   }
 
   /* ---------- 비용 ---------- */
@@ -225,8 +244,15 @@ window.Store = (function () {
       demoSave(); return out;
     }
     const c = await client();
-    if (m.id) return check(await c.from("plan_members").update(row).eq("id", m.id).select("*"))[0];
-    return check(await c.from("plan_members").insert({ plan_id: planId, ...row }).select("*"))[0];
+    if (m.id) {
+      // 고친 줄이 없으면(권한 없음 · 이미 지워짐) 조용히 넘어가지 않는다 — 부른 쪽은 돌려받은 줄의 id 를 쓴다
+      const out = check(await c.from("plan_members").update(row).eq("id", m.id).select("*"))[0];
+      if (!out) throw new Error("저장하지 못했습니다 — 권한이 없거나 지워진 고객입니다");
+      return out;
+    }
+    const made = check(await c.from("plan_members").insert({ plan_id: planId, ...row }).select("*"))[0];
+    if (!made) throw new Error("저장하지 못했습니다 — 추가한 고객을 돌려받지 못했습니다");
+    return made;
   }
   async function deleteMember(planId, mid) {
     if (mode === "demo") { const d = demoOf(planId); d.members = d.members.filter(x => x.id !== mid); delete d.secrets[mid]; demoSave(); return; }
@@ -279,7 +305,9 @@ window.Store = (function () {
     check(await (await client()).storage.from("plan-files").upload(path, file, { upsert: false }));
     return path;
   }
-  // 미리 받은 파일이 있으면 그것(통신 없이), 없으면 5분짜리 주소
+  // 미리 받은 파일이 있으면 그것(통신 없이), 없으면 5분짜리 주소.
+  // 미리 받은 파일로 만든 주소(blob:)도 5분 뒤 거둔다 — 그냥 두면 창을 닫을 때까지 파일이 메모리에 잡혀 있다
+  const FILE_URL_MS = 300000;
   async function cachedFile(path) {
     if (!window.caches) return null;
     const r = await caches.open(FILES_CACHE).then(c => c.match(fileKey(path))).catch(() => null);
@@ -292,9 +320,10 @@ window.Store = (function () {
     await Promise.all(ks.filter(k => k.url.startsWith(pre)).map(k => c.delete(k)));
   }
   async function fileUrl(path) {
-    const hit = await cachedFile(path); if (hit) return URL.createObjectURL(hit);
+    const hit = await cachedFile(path);
+    if (hit) { const u = URL.createObjectURL(hit); setTimeout(() => URL.revokeObjectURL(u), FILE_URL_MS); return u; }
     if (mode === "demo") return null;
-    return check(await (await client()).storage.from("plan-files").createSignedUrl(path, 300)).signedUrl;
+    return check(await (await client()).storage.from("plan-files").createSignedUrl(path, FILE_URL_MS / 1000)).signedUrl;
   }
 
   /* ---------- TC 배정 ---------- */
@@ -350,7 +379,7 @@ window.Store = (function () {
     return check(await c.rpc("get_shared_plan", { p_token: token }));
   }
 
-  return { get offline() { return offline; }, snap, snapPlan, dropSnapPlan, clearOffline, cachedFile, storeFile, dropFiles,
+  return { get offline() { return offline; }, snap, snapPlan, dropSnapPlan, cachedFile, storeFile, dropFiles,
     init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,

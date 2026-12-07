@@ -1,14 +1,15 @@
 /**
  * @file js/views/tc.js
  * @description 참가자 화면 (TC · 고객) — 휴대폰에서 한 손으로 보는 것을 기준으로 만든다.
- *   플랜 탭: 지금(모두) | 고객정보(TC) | 일정 · 지도(TC) | 긴급 · 서류(모두)   (고객 탭은 customer.js)
+ *   플랜 탭(탭 줄은 app.js 가 그린다): 지금(모두) | 고객정보(TC) | 일정(모두) | 긴급 · 서류(모두)
+ *     고객 안내 탭은 customer.js, 홍보물 탭은 promo.js.
  *   고객으로 로그인하면 TC 할 일 · 내부 일정(task) · TC 전용 연락처 · TC 서류가 오지 않는다 (DB 함수 get_my_plans)
- *   - 지금: 실제 시각(JST)만 (시뮬레이션 없음) — 가장 가까운 일정 · 다음 이동 · 지도를 한 화면에. 수속 안내는 수속이 필요한 일정에만
- *   - 일정: 시뮬레이션 막대 · 지도 · 전체 일정
- *   - 일정 · 지도: 지도와 전체 일정. 일정 줄마다 구글맵(이동은 길 안내) 버튼
- *   - 고객: 이름 · 전화(누르면 바로 걸기) · 객실 · 식이 · 비상연락 (여권번호는 관리자만 — TC 화면에 없음)
- *   - 긴급: 항공편 · 보험사 · 현지 전화 (+81 국제 번호로 바로 걸기)
+ *   - 지금(now): 실제 시각(JST)만 (시뮬레이션 없음) — 가장 가까운 일정 · 다음 이동 · 지도를 한 화면에. 수속 안내는 수속이 필요한 일정에만
+ *   - 일정(schedule): 재생 막대 · 지도 · 전체 일정. 일정 줄마다 구글맵(이동은 길 안내) 버튼
+ *   - 고객정보(people): 이름 · 전화(누르면 바로 걸기) · 객실 · 식이 · 비상연락 (여권번호는 관리자만 — TC 화면에 없음)
+ *   - 긴급 · 서류(sos): 현장 서류 · 항공편 · 보험사 · 현지 전화 (+81 국제 번호로 바로 걸기)
  *   같은 정보를 여러 하위 화면에 겹쳐 싣지 않는다.
+ *   TcView.render 는 화면을 떠날 때 부를 치우기 함수(타이머 · 위치 추적 · 지도 · 리스너)를 돌려준다.
  */
 window.TcView = (function () {
   const { esc, icon, toMin, hhmm, dur, haversine, KIND, dayColor, telHref, fmtDate, dirLink, mapsLink } = Shell;
@@ -18,7 +19,6 @@ window.TcView = (function () {
     move: "출발 전 인원 · 짐 · 안전벨트 확인", visit: "주차 위치 · 다시 모이는 시간 공지 · 미끄럼 주의",
     meal: "식당 예약 · 인원 · 알레르기 확인", hotel: "체크인 · 객실 배정 · 식사 시간 안내", free: "다시 모이는 시간 · 장소 공지"
   };
-  const subnav = () => "";
   /* 수속이 필요한 일정 (집결 · 공항 수속 · 항공 · 체크인 · 렌터카 인수 등) — 지금 탭에서 이런 일정에만 수속 안내를 붙인다 */
   const PROC_RE = /수속|심사|세관|체크인|체크아웃|인수|반납|집결|탑승/;
   const needsProc = it => ["meet", "task", "flight", "hotel"].includes(it.kind) || PROC_RE.test(it.title || "");
@@ -54,6 +54,7 @@ window.TcView = (function () {
     //   고정(pin)하지 않으면 손을 뗀 뒤 설정한 초(기본 10초)가 지나면 다시 지금으로 돌아온다.
     //   재생: 일정마다 설정한 초(기본 3초)씩 머물며 다음 일정으로 — 재생 → ×2 → ×4 → 중지
     let st = { mode: "live", t: 0, pin: false, lvl: 0, lastAct: 0 };
+    const ACT_EVENTS = ["pointerdown", "wheel", "keydown", "touchstart"];   // 손을 댔는지 알아보는 이벤트 — 떠날 때 거둔다
     const SPEEDS = [0, 1, 2, 4];
     let playing = false, timer = null, liveTimer = null, gpsPos = null, gpsWatch = null, map = null;
     const cfg = () => { const c = Shell.readSettings ? Shell.readSettings() : {}; return { dwell: c.dwell || 3, snap: c.snapBack || 10 }; };
@@ -68,7 +69,7 @@ window.TcView = (function () {
           <div class="card now-card" id="cur"></div>
           <div class="card now-card" id="mv"></div>
         </div>
-        <div id="map" class="now-map"></div></div>` : subnav(plan, sub) + `
+        <div id="map" class="now-map"></div></div>` : `
       <div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
     // 재생 막대(날짜 · 이전 · 재생 · 다음 · 지금 · 고정): PC는 지도 위 그대로, 휴대폰(960px 이하)만 헤더 설정 창(톱니) 안에. 헤더에 「지도 고정」(일정 탭)
     const bar = document.createElement("div");   // 재생 막대를 잠시 담는 그릇 (막대 자체는 sbar — 설정 창으로 옮겨 다닌다)
@@ -227,15 +228,17 @@ window.TcView = (function () {
         const mv = S.nextMove;
         if (mv && mv.kind === "move") {
           const to = PL[mv.to], moving = S.cur === mv;
-          const left = moving ? mv.km * (1 - S.frac) : mv.km, eta = moving ? mv.b - t : mv.min;
+          // 거리(km) · 소요(min)는 안 적은 이동 일정도 있다 — 없으면 「—」
+          const km = typeof mv.km === "number" ? mv.km : null, left = km == null ? null : moving ? km * (1 - S.frac) : km;
+          const eta = moving ? mv.b - t : typeof mv.min === "number" ? mv.min : null, etaTxt = eta == null ? "—" : dur(eta);
           const straight = here ? haversine(here, to) : null;
           $("#mv").innerHTML = `<div class="now-head"><span class="big${Shell.ck(Shell.placeName(PL[mv.from]) + " → " + Shell.placeName(to))}">${esc(Shell.placeName(PL[mv.from]))} → ${esc(Shell.placeName(to))}</span>
               <span class="now-left">${moving ? "이동 중" : until(mv.a - t)}</span></div>
             <div class="meta">${icon("car", "ic-14")} ${moving ? "이동 중" : "다음 이동"} · ${mv.d !== d ? mv.d + "일차 " : ""}${mv.s} 출발</div>
             ${mv.via ? `<div class="meta">${esc(Shell.placeName(PL[mv.via]))} 경유</div>` : ""}
             <div class="stat-row">
-              <div class="stat"><div class="v">${left.toFixed(left < 10 ? 1 : 0)}km</div><div class="l">${moving ? "남은 거리" : "도로 거리"}</div></div>
-              <div class="stat"><div class="v">${moving ? hhmm(((mv.b % DAY) + DAY) % DAY) : dur(eta)}</div><div class="l">${moving ? "도착 (" + dur(eta) + ")" : "소요"}</div></div>
+              <div class="stat"><div class="v">${left == null ? "—" : left.toFixed(left < 10 ? 1 : 0) + "km"}</div><div class="l">${moving ? "남은 거리" : "도로 거리"}</div></div>
+              <div class="stat"><div class="v">${moving ? hhmm(((mv.b % DAY) + DAY) % DAY) : etaTxt}</div><div class="l">${moving ? "도착 (" + etaTxt + ")" : "소요"}</div></div>
               <div class="stat"><div class="v">${straight == null ? "—" : straight.toFixed(1) + "km"}</div><div class="l">${gpsPos ? "내 위치 직선" : "직선 거리"}</div></div></div>
             <a class="btn primary sm" style="margin-top:8px" target="_blank" rel="noopener" href="${dirLink(to)}">${icon("navigation", "ic-14")} 구글맵 길 안내</a>`;
         } else if (mv && mv.kind === "flight") {
@@ -281,7 +284,7 @@ window.TcView = (function () {
       $("#pin").onclick = () => { st.pin = !st.pin; act(); draw(); Shell.toast(st.pin ? "고정 — 지금으로 돌아가지 않습니다" : `고정 해제 — ${cfg().snap}초 뒤 지금으로 돌아갑니다`); };
       $("#sb-date").onclick = () => { $("#sb-days").hidden = !$("#sb-days").hidden; act(); };
       $("#sb-days").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("#sb-days").hidden = true; const f = ITEMS.find(x => x.d === +b.dataset.d); if (f) jump(f.a); };
-      ["pointerdown", "wheel", "keydown", "touchstart"].forEach(ev => { el.addEventListener(ev, act, { passive: true }); sbar.addEventListener(ev, act, { passive: true }); });
+      ACT_EVENTS.forEach(ev => { el.addEventListener(ev, act, { passive: true }); sbar.addEventListener(ev, act, { passive: true }); });
     }
     if (NOW) $("#gps").onclick = () => {
       if (!navigator.geolocation) return Shell.toast("이 기기는 위치를 지원하지 않습니다");
@@ -307,13 +310,19 @@ window.TcView = (function () {
       if (!box || !grid || !sc || !el.isConnected) return;
       // 넓은 화면(지도 · 일정 나란히) 또는 지도 고정을 끈 좁은 화면: 상자 높이를 자르지 않는다 (페이지째 스크롤)
       if (innerWidth > 1100 || !document.querySelector(".app.map-fixed")) { box.style.maxHeight = ""; return; }
-      const nav = el.querySelector(".subnav"), navH = nav && getComputedStyle(nav).position === "sticky" ? nav.offsetHeight : 0;
       const gap = box.getBoundingClientRect().top - grid.getBoundingClientRect().top;
-      box.style.maxHeight = Math.max(200, sc.clientHeight - navH - gap - 12) + "px";
+      box.style.maxHeight = Math.max(200, sc.clientHeight - gap - 12) + "px";
     }
     addEventListener("resize", fitList);
+    // 화면을 떠날 때: el(#view)은 다음 화면이 그대로 쓰므로 여기에 건 손댐 알아보기를 반드시 거둔다 — 안 거두면 화면을 오갈 때마다 쌓인다
+    // (el.onclick 은 길잡이 app.js 가 화면을 바꿀 때마다 비운다)
     const oldDispose = dispose;
-    dispose = function () { removeEventListener("resize", fitList); narrowQ.removeEventListener("change", placeBar); oldDispose(); };
+    dispose = function () {
+      removeEventListener("resize", fitList); narrowQ.removeEventListener("change", placeBar);
+      ACT_EVENTS.forEach(ev => el.removeEventListener(ev, act));
+      if (map) { map.destroy(); map = null; }
+      oldDispose();
+    };
     draw();
     fitList();
     let lastLive = 0;
@@ -327,13 +336,13 @@ window.TcView = (function () {
 
   /* ---------- 고객 ---------- */
   async function people(el, plan) {
-    el.innerHTML = subnav(plan, "people") + `<div class="muted">불러오는 중…</div>`;
+    el.innerHTML = `<div class="muted">불러오는 중…</div>`;
     let list = [];
-    try { list = await Store.members(plan.id); } catch (e) { el.innerHTML = subnav(plan, "people") + `<div class="note-box warn">명단을 불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
+    try { list = await Store.members(plan.id); } catch (e) { el.innerHTML = `<div class="note-box warn">명단을 불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
     const T = plan.itinerary;
     const rooms = {};
     list.forEach(m => { const k = m.room_label || "미배정"; (rooms[k] = rooms[k] || []).push(m); });
-    el.innerHTML = subnav(plan, "people") + `
+    el.innerHTML = `
       <div class="spread"><h2 style="margin:0">고객 ${list.length}명</h2>
         <div class="row-actions">${Store.mode === "demo" ? '<span class="badge est">데모 — 가짜 이름</span>' : ""}
           ${list.length ? `<button class="btn" id="csv">${icon("download", "ic-14")} 명단 내려받기</button>` : ""}</div></div>
@@ -355,14 +364,12 @@ window.TcView = (function () {
     if (csv) csv.onclick = () => downloadRoster(plan, list);
   }
 
-  // 고객 명단 CSV (엑셀에서 한글이 깨지지 않도록 BOM) — 여권번호 · 이메일은 넣지 않는다
+  // 고객 명단 CSV (Shell.csv — 한글이 깨지지 않게 BOM, 수식으로 읽힐 칸은 글자로) — 여권번호 · 이메일은 넣지 않는다
   function downloadRoster(plan, list) {
     const head = ["순번", "이름", "영문", "성별", "생년월일", "휴대폰", "객실", "대표", "알레르기·식이", "국내 비상연락", "메모"];
-    const q = v => { const t = v == null ? "" : String(v); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
     const rows = list.map(m => [m.seq, m.name_ko, m.name_en, m.gender === "M" ? "남" : m.gender === "F" ? "여" : "", m.birth_date, m.phone, m.room_label, m.is_leader ? "대표" : "", m.diet_note, m.emergency_contact, m.note]);
-    const text = "\ufeff" + [head, ...rows].map(r => r.map(q).join(",")).join("\r\n");
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+    a.href = URL.createObjectURL(new Blob([Shell.csv([head, ...rows])], { type: "text/csv;charset=utf-8" }));
     a.download = `${plan.code}_고객명단.csv`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);

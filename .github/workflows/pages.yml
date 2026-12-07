@@ -22,6 +22,16 @@ jobs:
       - name: 원가 자료가 섞이지 않았는지 확인
         run: |
           if ls data/demo-*.js _v1 2>/dev/null; then echo "데모/원가 파일이 저장소에 있습니다 — 배포 중단"; exit 1; fi
+      - name: 스크립트 문법 검사
+        # 문법이 깨진 파일이 하나라도 올라가면 화면 전체가 열리지 않는다 — 올리기 전에 막는다 (빌드가 없어 여기서만 걸린다)
+        run: |
+          for f in sw.js $(find js data -name '*.js'); do node --check "$f" || exit 1; done
+          node -e '
+            const fs = require("fs"), vm = require("vm");
+            for (const f of ["index.html", "share.html"]) {
+              const html = fs.readFileSync(f, "utf8");
+              for (const m of html.matchAll(/<script>([^]*?)<\/script>/g)) new vm.Script(m[1], { filename: f });
+            }'
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
