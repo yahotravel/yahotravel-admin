@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v28";
+window.SiteVersion = "20261209v38";
 
 window.Shell = (function () {
   const ICONS = {
@@ -236,10 +236,12 @@ window.Shell = (function () {
   }
   function closeModal() { document.getElementById("modal")?.classList.remove("open"); }
 
-  function toast(msg) {
+  // opts.corner: 오른쪽 위에 여러 줄로(\n 줄바꿈), opts.ms: 보이는 시간(기본 2.4초)
+  function toast(msg, opts) {
+    opts = opts || {};
     const t = document.querySelector(".toast");
-    t.textContent = msg; t.classList.add("show");
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+    t.textContent = msg; t.classList.toggle("corner", !!opts.corner); t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || 2400);
   }
 
   /* ---------- 공통 계산 ---------- */

@@ -153,69 +153,82 @@ window.Overview = (function () {
     };
   }
 
-  /* ---------- 달력 ---------- */
-  let calMonth = null;
+  /* ---------- 달력: 연도별 1년 보기 ----------
+   * 플랜이 있는 해(그리고 올해)를 늦은 해부터 위에서 아래로. 칸 = 하루, 플랜이 있는 날은 대표색.
+   * 사이드바나 표에서 플랜을 누르면(#/calendar/<id>) 그 플랜 칸이 3초마다 흐려졌다 돌아오고, 아래에 플랜 요약이 나온다. */
   async function calendar(el, ctx) {
     const list = await Store.listPlans();
-    Shell.setPanel("달력", panelList(list));
-    if (!calMonth) {
-      const next = list.filter(p => p.end_date >= iso(today())).sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
-      const t = today();
-      calMonth = new Date(t.getFullYear(), t.getMonth(), 1);
-      if (next && parse(next.start_date) > new Date(t.getFullYear(), t.getMonth() + 1, 0) && ctx.firstCal !== false) { /* 이번 달은 그대로, 다음 플랜은 안내로 */ }
-    }
-    const draw = () => {
-      const y = calMonth.getFullYear(), m = calMonth.getMonth();
-      const first = new Date(y, m, 1), start = new Date(y, m, 1 - first.getDay());
-      const last = new Date(y, m + 1, 0);
-      const weeks = Math.ceil((first.getDay() + last.getDate()) / 7);
-      const tIso = iso(today());
-      let html = `<div class="cal-dow">${"일월화수목금토".split("").map(d => `<div>${d}</div>`).join("")}</div>`;
-      for (let w = 0; w < weeks; w++) {
-        const ws = new Date(start.getTime() + w * 7 * DAY), we = new Date(ws.getTime() + 6 * DAY);
-        const segs = list.filter(p => parse(p.start_date) <= we && parse(p.end_date) >= ws)
-          .sort((a, b) => a.start_date.localeCompare(b.start_date))
-          .map(p => {
-            const s = Math.max(0, Math.round((parse(p.start_date) - ws) / DAY)), e = Math.min(6, Math.round((parse(p.end_date) - ws) / DAY));
-            return { p, s, e, contL: parse(p.start_date) < ws, contR: parse(p.end_date) > we };
-          });
-        // 줄(lane) 나누기: 겹치는 플랜은 아래 줄로
-        const lanes = [];
-        segs.forEach(g => { let l = 0; while ((lanes[l] || []).some(x => !(g.e < x.s || g.s > x.e))) l++; (lanes[l] = lanes[l] || []).push(g); g.lane = l; });
-        const cells = [...Array(7)].map((_, i) => {
-          const d = new Date(ws.getTime() + i * DAY);
-          return `<div class="${d.getMonth() !== m ? "out" : ""} ${iso(d) === tIso ? "today" : ""}" style="${lanes.length > 2 ? `min-height:${30 + lanes.length * 26}px` : ""}"><span class="n">${d.getDate()}</span></div>`;
-        }).join("");
-        const bars = segs.map(g => {
-          const c = planColor(g.p);
-          return `<a class="cal-bar ${g.contL ? "cont-l" : ""} ${g.contR ? "cont-r" : ""}" href="#/plans/${g.p.id}" title="${esc(summaryLines(g.p).join(" · "))}"
-            style="left:calc(${(g.s / 7) * 100}% + ${g.contL ? 0 : 3}px);width:calc(${((g.e - g.s + 1) / 7) * 100}% - ${(g.contL ? 0 : 3) + (g.contR ? 0 : 3)}px);top:${24 + g.lane * 26}px;background:${c.fill};color:${c.ink};border-color:${c.mid}">${g.contL ? "… " : ""}${esc(summaryLines(g.p).slice(0, 2).join(" · "))}</a>`;
-        }).join("");
-        html += `<div class="cal-week"><div class="cells">${cells}</div>${bars}</div>`;
-      }
-      const upcoming = list.filter(p => p.start_date > iso(last)).sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
-      el.innerHTML = `<div class="cal-nav">
-          <button class="icon-btn" data-c="-1" title="이전 달" aria-label="이전 달">${icon("chevron-left")}</button>
-          <h1>${y}년 ${m + 1}월</h1>
-          <button class="icon-btn" data-c="1" title="다음 달" aria-label="다음 달">${icon("chevron-right")}</button>
-          <button class="btn sm" data-c="0">오늘</button>
-          ${upcoming ? `<button class="btn sm" data-go="${upcoming.start_date}" style="margin-left:auto">다음 플랜 ${fmtDate(upcoming.start_date)} →</button>` : ""}</div>
-        <div class="cal">${html}</div>
-        ${yearGrid(list, y, m)}`;
-    };
+    const sel = list.find(p => p.id === ctx.planId) || nearestPlan(list);
+    Shell.setPanel("달력", planTree(list, sel?.id, (p, on, near) => navItem(p, on, near, `#/calendar/${p.id}`)));
+    const years = new Set([today().getFullYear()]);
+    list.forEach(p => { years.add(+p.start_date.slice(0, 4)); years.add(+p.end_date.slice(0, 4)); });
+    const grids = () => [...years].sort((x, y) => y - x).map(y => yearGrid(list, y, sel?.id)).join("");
+    el.innerHTML = `<div class="yg-list" id="yg-list">${grids()}</div>
+      <section class="yg-sum" id="yg-sum">${sel ? planSummary(sel) : `<div class="muted">플랜이 없습니다</div>`}</section>`;
+    // 한국 공휴일 · 일본 공휴일 · 플랜 이름 켜기 / 끄기 (이 브라우저에 기억)
     el.onclick = e => {
-      const b = e.target.closest("[data-c],[data-go],[data-ym]"); if (!b) return;
-      if (b.dataset.ym) { const [yy, mm] = b.dataset.ym.split("-"); calMonth = new Date(+yy, +mm, 1); }   // 1년 표에서 월 누르면 그 달로
-      else if (b.dataset.go) { const d = parse(b.dataset.go); calMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
-      else if (+b.dataset.c === 0) { const t = today(); calMonth = new Date(t.getFullYear(), t.getMonth(), 1); }
-      else calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + +b.dataset.c, 1);
-      draw();
+      const h = e.target.closest("[data-hol]");
+      if (h) Shell.toast(holidayNote(h.dataset.hol), { corner: true, ms: 5000 });   // 플랜 칸이면 알림과 함께 그 플랜으로 간다
+      const b = e.target.closest("[data-tog]"); if (!b) return;
+      ygShow[b.dataset.tog] = !ygShow[b.dataset.tog];
+      try { localStorage.setItem(YG_SHOW_KEY, JSON.stringify(ygShow)); } catch (err) { /* 기억 못 해도 화면은 바뀐다 */ }
+      el.querySelector("#yg-list").innerHTML = grids();
     };
-    draw();
+    if (!sel) return;
+    if (ctx.planId) el.querySelector(`.yg-c.sel`)?.scrollIntoView({ block: "nearest" });
+    // 일자별 요약은 플랜 전체를 읽어야 있다 — 다 읽으면 요약 아래에 덧붙인다
+    Store.getPlan(sel.id).then(full => {
+      const box = el.querySelector("#yg-days"); if (!box || !box.isConnected) return;
+      const T = full.itinerary || {}, days = (T.days || []).filter(d => (d.summary || "").trim());
+      box.innerHTML = days.length ? days.map(d => `<li><b>${d.d}일차</b><small>${esc((T.dateLabels || [])[d.d - 1] || "")}</small><span>${esc(d.summary)}</span></li>`).join("") : "";
+    }).catch(() => {});
   }
-
-  // 1년 한눈에 (GitHub 작업 표시 방식): 열 = 주, 행 = 요일, 칸 = 하루. 플랜이 있는 날은 플랜 대표색
-  function yearGrid(list, y, curM) {
+  // 아래쪽 플랜 요약
+  function planSummary(p) {
+    const c = planColor(p), st = STATUS[p.status] || ["", ""], L = summaryLines(p);
+    return `<div class="yg-sum-head" style="border-left-color:${c.mid}">
+        <div class="ys-txt"><b>${esc(L[0])}</b><span>${esc(L[1])}</span><span>${esc(L[2])} · ${nights(p)}박 ${nights(p) + 1}일 · ${p.pax}명</span>${p.title && p.title !== L[0] ? `<small>${esc(p.title)}</small>` : ""}</div>
+        <div class="ys-side"><b>${dday(p)}</b><span class="badge ${st[1]}">${st[0]}</span></div>
+      </div>
+      <ol class="yg-days" id="yg-days"></ol>
+      <div class="yg-sum-act"><a class="btn sm" href="#/plans/${p.id}">플랜 열기</a><a class="btn sm" href="#/map/${p.id}">지도에서 보기</a></div>`;
+  }
+  const YG_SHOW_KEY = "yaho_admin_yg_show_v1";
+  const ygShow = (() => { try { return Object.assign({ kr: true, jp: true, names: true }, JSON.parse(localStorage.getItem(YG_SHOW_KEY) || "{}")); } catch (e) { return { kr: true, jp: true, names: true }; } })();
+  // 플랜 칸에 쓰는 대표 이름 — 첫날부터 한 칸에 한 글자, 남는 칸은 비운다
+  //   규칙: 대표자(없으면 단체명)에서 괄호를 빼고, 낱말 「일행 · 가족 · 지인」은 뺀다.
+  //         칸 수(여행 일수)보다 길면 낱말이 잘리지 않게 들어가는 낱말까지만(세무사님 가족 → 세무사님, 대호님 지인(골프) → 대호님).
+  //         첫 낱말부터 안 들어가면 그 낱말을 칸 수만큼 자른다.
+  //   예외: 규칙으로 나오지 않는 이름은 플랜 코드로 정한다(PLAN_SHORT).
+  const PLAN_SHORT = { "0224": "해수온천" };   // 거제도해수보양온천 회장님 일행
+  const NAME_DROP = new Set(["일행", "가족", "지인"]);
+  function planName(p) {
+    if (PLAN_SHORT[p.code]) return PLAN_SHORT[p.code];
+    const days = nights(p) + 1;
+    const raw = ((p.leader_name || "").trim() || (p.group_name || "").trim() || p.title || "").replace(/[(（][^)）]*[)）]/g, " ");
+    const words = raw.split(/\s+/).filter(w => w && !NAME_DROP.has(w));
+    let out = "";
+    for (const w of words) { if ([...(out + w)].length > days) break; out += w; }
+    return out || [...(words[0] || "")].slice(0, days).join("");
+  }
+  // 휴일 알림 글: 날짜, 나라별 이름과 한 줄 설명 (대체공휴일 · 연휴는 본래 축일 설명)
+  function holidayNote(k) {
+    const d = parse(k), out = [`${fmtDate(k)}(${"일월화수목금토"[d.getDay()]})`];
+    const base = n => (n.match(/^대체(?:공휴일|휴일)\((.+)\)$/)?.[1] || n).replace(/ 연휴$/, "").split(" · ")[0];
+    const line = (who, n, info) => { const i = (info || {})[base(n)]; out.push(`${who} ${n}${i ? " — " + i : ""}`); };
+    const kh = (window.KR_HOLIDAYS || {})[k], jh = (window.JP_HOLIDAYS || {})[k];
+    if (kh && ygShow.kr) line("한국", kh, window.KR_HOLIDAY_INFO);
+    if (jh && ygShow.jp) line("일본", jh, window.JP_HOLIDAY_INFO);
+    return out.join("\n");
+  }
+  // 공휴일 칸 글자: 이름 첫 글자(설날 → 설, 개천절 → 개), 대체공휴일은 대상 축일의 첫 글자(대체공휴일(광복절) → 광), 3·1절만 「31」
+  function holMark(name) {
+    const m = name.match(/^대체(?:공휴일|휴일)\((.+)\)$/);
+    const t = (m ? m[1] : name).split(" · ")[0];
+    return t === "3·1절" ? "31" : t[0];
+  }
+  // 1년 보기 (GitHub 작업 표시 방식): 열 = 주, 행 = 요일, 칸 = 하루. 플랜이 있는 날은 플랜 대표색
+  function yearGrid(list, y, selId) {
     const jan1 = new Date(y, 0, 1), start = new Date(y, 0, 1 - jan1.getDay());
     const dec31 = new Date(y, 11, 31);
     const weeks = Math.ceil((Math.round((dec31 - start) / DAY) + 1) / 7);
@@ -228,25 +241,37 @@ window.Overview = (function () {
     for (let w = 0; w < weeks; w++) {
       for (let r = 0; r < 7; r++) {
         const d = new Date(start.getTime() + (w * 7 + r) * DAY), k = iso(d);
-        if (d.getFullYear() !== y) { cells += `<i class="yg-c out" style="grid-column:${w + 2};grid-row:${r + 2}"></i>`; continue; }
-        const ps = byDay.get(k) || [], top = ps[ps.length - 1];   // 겹치면 늦게 출발한 플랜 색
-        const tip = `${fmtDate(k)}${ps.length ? " · " + ps.map(q => summaryLines(q)[0]).join(", ") : ""}`;
-        const cls = `yg-c ${d.getMonth() === curM ? "cur" : ""} ${k === tIso ? "today" : ""} ${ps.length > 1 ? "multi" : ""}`;
+        const pos = `grid-column:${w + 2};grid-row:${r + 2}`;
+        if (d.getFullYear() !== y) { cells += `<i class="yg-c out" style="${pos}"></i>`; continue; }
+        const ps = byDay.get(k) || [];
+        // 겹치는 날은 고른 플랜이 있으면 그 플랜, 아니면 늦게 출발한 플랜 색
+        const top = ps.find(q => q.id === selId) || ps[ps.length - 1];
+        // 쉬는 날: 한국 = 공휴일(data/holidays-kr.js) · 일요일 → 빨강, 일본 = 공휴일(data/holidays-jp.js) → 파랑, 둘 다면 왼쪽 반 빨강 · 오른쪽 반 파랑
+        // 일요일은 공휴일이 아니라 늘 빨강으로 칠한다. 위 「한국 공휴일」 · 「일본 공휴일」 글자를 눌러 끄면 그 나라 공휴일만 빠진다
+        const kh = ygShow.kr ? (window.KR_HOLIDAYS || {})[k] : null, jh = ygShow.jp ? (window.JP_HOLIDAYS || {})[k] : null;
+        const kr = !!kh || d.getDay() === 0, jp = !!jh;
+        const hol = kh || jh ? ` data-hol="${k}"` : "";   // 누르면 오른쪽 위에 그 휴일 설명
+        // 칸 글자: 플랜 이름(켜져 있으면) > 한국 공휴일 > 일본 공휴일. 겹치는 날도 한국 글자가 기본
+        const nm = top && ygShow.names ? [...planName(top)][Math.round((d - parse(top.start_date)) / DAY)] || "" : "";
+        const mk = nm ? `<span class="nm">${esc(nm)}</span>` : kh ? `<span class="mk kr">${holMark(kh)}</span>` : jh ? `<span class="mk jp">${holMark(jh)}</span>` : "";
+        const tip = `${fmtDate(k)}${kh ? " · 한국 " + kh : ""}${jh ? " · 일본 " + jh : ""}${ps.length ? " · " + ps.map(q => summaryLines(q)[0]).join(", ") : ""}`;
+        const cls = `yg-c ${k === tIso ? "today" : ""} ${ps.length > 1 ? "multi" : ""} ${top && top.id === selId ? "sel" : ""} ${kr ? "kr" : ""} ${jp ? "jp" : ""}`;
         cells += top
-          ? `<a class="${cls}" href="#/plans/${top.id}" style="grid-column:${w + 2};grid-row:${r + 2};background:${planColor(top).mid}" title="${esc(tip)}" aria-label="${esc(tip)}"></a>`
-          : `<i class="${cls}" style="grid-column:${w + 2};grid-row:${r + 2}" title="${esc(tip)}"></i>`;
+          ? `<a class="${cls}" href="#/calendar/${top.id}"${hol} style="${pos};background-color:${planColor(top).mid}" title="${esc(tip)}" aria-label="${esc(tip)}">${mk}</a>`
+          : `<i class="${cls}"${hol} style="${pos}" title="${esc(tip)}">${mk}</i>`;
       }
     }
     for (let mm = 0; mm < 12; mm++) {
       const w = Math.floor((Math.round((new Date(y, mm, 1) - start) / DAY)) / 7);
-      months += `<button class="yg-m ${mm === curM ? "on" : ""}" data-ym="${y}-${mm}" style="grid-column:${w + 2} / span 4">${mm + 1}월</button>`;
+      months += `<span class="yg-m" style="grid-column:${w + 2} / span 4">${mm + 1}월</span>`;
     }
     const dow = ["", "월", "", "수", "", "금", ""].map((t, r) => `<span class="yg-d" style="grid-row:${r + 2}">${t}</span>`).join("");
-    const days = byDay.size;
-    const legend = inYear.map(p => `<a href="#/plans/${p.id}"><i class="pdot" style="background:${planColor(p).mid}"></i>${esc(summaryLines(p)[0])}</a>`).join("");
+    const legend = inYear.map(p => `<a class="${p.id === selId ? "on" : ""}" href="#/calendar/${p.id}"><i class="pdot" style="background:${planColor(p).mid}"></i>${esc(summaryLines(p)[0])}</a>`).join("");
     return `<section class="yg">
-        <div class="yg-head"><b>${y}년 한눈에</b><span class="muted">플랜 ${inYear.length}개 · 여행 ${days}일</span></div>
-        <div class="yg-scroll"><div class="yg-grid" style="grid-template-columns:22px repeat(${weeks}, 1fr)">${months}${dow}${cells}</div></div>
+        <div class="yg-head"><b>${y}년</b><span class="muted">플랜 ${inYear.length}개 · 여행 ${byDay.size}일</span>
+          <span class="yg-key">${[["kr", "한국 공휴일", "한국 공휴일 칠하기"], ["jp", "일본 공휴일", "일본 공휴일 칠하기"], ["names", "플랜 이름", "플랜 칸에 대표 이름 쓰기"]]
+            .map(([t, label, tt]) => `<button type="button" class="yg-tog ${t} ${ygShow[t] ? "on" : ""}" data-tog="${t}" aria-pressed="${ygShow[t]}" title="${tt} 켜기 / 끄기">${t === "names" ? "" : `<i class="yg-c ${t}"></i>`}${label}</button>`).join("")}</span></div>
+        <div class="yg-grid" style="grid-template-columns:22px repeat(${weeks}, 1fr)">${months}${dow}${cells}</div>
         ${legend ? `<div class="yg-legend">${legend}</div>` : ""}
       </section>`;
   }
@@ -326,7 +351,7 @@ window.Overview = (function () {
     drawAll(el.querySelector("#jp-all"), plans);
     const box = el.querySelector("#jp-zoom");
     if (!prefs.length) { drawZoom(box, plans, null); return; }
-    await Promise.all([loadMunis(prefs), TripMap.loadTiles(zoomBox(box, { pref_codes: prefs }), "main")]);
+    await Promise.all([loadMunis(prefs), TripMap.loadTiles(zoomBox(box, { pref_codes: prefs }), "main"), ...plans.map(p => TripMap.loadRoads(p.code))]);
     if (box.isConnected) drawZoom(box, plans, null);
   }
 
@@ -386,6 +411,54 @@ window.Overview = (function () {
     });
   }
 
+  /* 확대 지도 끌기 · 확대 (일정 지도 TripMap.create와 같은 방식): 손을 움직이는 동안은 그려 둔 그림을 transform으로만 옮기고,
+   * 멈추면 0.14초 뒤 한 번 새로 그린다(선 굵기 · 글자 크기는 그대로, 새로 보이는 도로 칸은 그때 받는다) */
+  const ZOOM_DETAIL = 2.5, ZOOM_MAX = 30;
+  function bindZoomPan(box) {
+    if (box._zpBound) return; box._zpBound = true;
+    let settle = 0, dragged = false, pinch = null;
+    const ptrs = new Map();
+    const soon = () => {
+      const v = box._v, d = box._drawn, g = box.querySelector("g.vw");
+      if (g && d) { const k = v.k / d.k; g.setAttribute("transform", `translate(${v.tx - d.tx * k},${v.ty - d.ty * k}) scale(${k})`); }
+      clearTimeout(settle); settle = setTimeout(() => box._redraw && box._redraw(), 140);
+    };
+    const zoomAt = (px, py, f) => {
+      const v = box._v, k = Math.min(ZOOM_MAX, Math.max(1, v.k * f)); f = k / v.k;
+      v.tx = px - (px - v.tx) * f; v.ty = py - (py - v.ty) * f; v.k = k;
+      if (k === 1) { v.tx = 0; v.ty = 0; }
+      soon();
+    };
+    // svg 좌표(viewBox = 상자 크기)로 바꾼다
+    const at = (cx, cy) => { const r = box.querySelector("svg").getBoundingClientRect(); return [cx - r.left, cy - r.top]; };
+    box.addEventListener("wheel", e => { if (!e.target.closest("svg")) return; e.preventDefault(); const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    box.addEventListener("pointerdown", e => { if (!e.target.closest("svg")) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
+    box.addEventListener("pointermove", e => {
+      const q = ptrs.get(e.pointerId); if (!q) return;
+      if (ptrs.size === 1) {
+        const dx = e.clientX - q.x, dy = e.clientY - q.y;
+        if (!dragged && Math.hypot(dx, dy) < 4) return;
+        if (!dragged) { dragged = true; try { box.setPointerCapture(e.pointerId); } catch (er) { /* 무시 */ } }
+        box._v.tx += dx; box._v.ty += dy; q.x = e.clientX; q.y = e.clientY; soon();
+      } else if (ptrs.size === 2) {
+        q.x = e.clientX; q.y = e.clientY;
+        const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), [x, y] = at((a.x + b.x) / 2, (a.y + b.y) / 2);
+        if (pinch) zoomAt(x, y, d / pinch);
+        pinch = d; dragged = true;
+      }
+    });
+    const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; };
+    box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+    box.addEventListener("click", e => {
+      if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; return; }
+      const b = e.target.closest("[data-z]"); if (!b) return;
+      const svg = box.querySelector("svg"), W = svg.viewBox.baseVal.width, H = svg.viewBox.baseVal.height;
+      if (b.dataset.z === "reset") { Object.assign(box._v, { k: 1, tx: 0, ty: 0 }); box._redraw(); }
+      else zoomAt(W / 2, H / 2, b.dataset.z === "in" ? 1.6 : 1 / 1.6);
+    }, true);
+    box.addEventListener("dblclick", e => { if (!e.target.closest("svg")) return; const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, 1.8); });
+  }
+
   // plans: 플랜 하나(일정 · 이동 경로 · 지역 이름까지) 또는 묶음(방문 시정촌만 각 플랜 대표색으로)
   function drawZoom(box, plans, itin) {
     const W = box.clientWidth || 600, H = box.clientHeight || 600;
@@ -411,7 +484,14 @@ window.Overview = (function () {
       const px = Math.max((e - w) * 0.35, 0.15), py = Math.max((n - s) * 0.35, 0.12);
       bb = { w: w - px, e: e + px, s: s - py, n: n + py };
     }
-    const P = proj(bb, { x: 14, y: 30, w: W - 28, h: H - 44 });
+    // 끌기 · 확대: 기본 투영(P0) 위에 배율 k · 이동 (tx, ty). 다른 플랜 · 묶음으로 바뀌면 처음 크기로
+    if (!box._v || box._v.plan !== p.id) box._v = { plan: p.id, k: 1, tx: 0, ty: 0 };
+    const v = box._v, P0 = proj(bb, { x: 14, y: 30, w: W - 28, h: H - 44 });
+    const P = (lon, lat) => { const [x, y] = P0(lon, lat); return [x * v.k + v.tx, y * v.k + v.ty]; };
+    P.inv = (x, y) => P0.inv((x - v.tx) / v.k, (y - v.ty) / v.k);
+    box._drawn = { k: v.k, tx: v.tx, ty: v.ty };
+    box._redraw = () => drawZoom(box, plans, itin);
+    const detail = v.k >= ZOOM_DETAIL;   // 많이 확대하면 주요지방도까지
     let out = "", edges = "", muniEdges = "";
     // 면을 먼저, 경계선(도도부현 · 시정촌)은 한 겹으로 맨 위에 — drawAll 과 같은 까닭
     // 방문하지 않는 이웃 도도부현도 화면에 걸치면 땅으로 그린다 — 안 그리면 그 위를 지나는 도로가 바다 위에 떠 보인다
@@ -429,8 +509,9 @@ window.Overview = (function () {
     // 시정촌 경계는 보일 듯 말 듯 약하게, 도도부현 경계는 그 위에 보통 굵기로
     out += `<path class="jp-edge muni" d="${muniEdges}"/><path class="jp-edge" d="${edges}"/>`;
     if (!munis.length) note = `<div class="muted" style="position:absolute;left:12px;bottom:10px;font-size:11px">시정촌 경계 자료를 아직 넣지 않아 방문 지역을 점으로 표시합니다</div>`;
-    // 큰길: 전국 도로 칸(고속 · 국도)에서 화면 범위만 — 넓게 보는 지도라 주요지방도는 그리지 않는다
-    out += TripMap.roadPaths(TripMap.linesIn(zoomView(P, W, H), "main"), P, W, H, TripMap.MAIN_ROADS);
+    // 큰길: 전국 도로 칸(고속 · 국도)에서 화면 범위만. 주요지방도는 많이 확대했을 때만
+    const vb = zoomView(P, W, H);
+    out += TripMap.roadPaths(TripMap.linesIn(vb, "main").concat(detail ? TripMap.linesIn(vb, "detail") : []), P, W, H, detail ? TripMap.ALL_ROADS : TripMap.MAIN_ROADS);
     // 이동 경로 (data/roads/<코드>.js의 routes, 없으면 직선) — 일자별 색
     const rd = itin && (window.TRIP_ROADS || {})[itin.roads || p.code];
     const segs = [];
@@ -457,10 +538,12 @@ window.Overview = (function () {
       marks.forEach(m => { out += `<circle cx="${m.x}" cy="${m.y}" r="${m.r}" fill="${c.fill}" stroke="${c.ink}" stroke-width="2"/>`; });
       marks.forEach((m, i) => { const lb = labels[i]; if (lb) out += `<text class="map-label" x="${lb.x}" y="${lb.y}" text-anchor="${lb.anchor}"><title>${esc(m.full)}</title>${esc(m.text)}</text>`; });
     }
-    box.innerHTML = `<div class="jp-title">${p.pref_codes.map(c2 => window.JAPAN_PREFS[c2]?.name).join(" · ")} · 방문 시정촌 ${visit.size}곳</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="방문 지역 확대 지도">${out}</svg>${note}`;
+    box.innerHTML = `<div class="jp-title">${p.pref_codes.map(c2 => window.JAPAN_PREFS[c2]?.name).join(" · ")} · 방문 시정촌 ${visit.size}곳</div><svg class="jp-zsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="방문 지역 확대 지도 — 끌어서 옮기고 휠 · 두 손가락으로 확대"><g class="vw">${out}</g></svg>${note}
+      <div class="jp-zctl"><button type="button" class="icon-btn" data-z="in" title="확대" aria-label="확대">+</button><button type="button" class="icon-btn" data-z="out" title="축소" aria-label="축소">−</button><button type="button" class="icon-btn" data-z="reset" title="처음 크기로" aria-label="처음 크기로" ${v.k === 1 && !v.tx && !v.ty ? "disabled" : ""}>⟲</button></div>`;
+    bindZoomPan(box);
     // 아직 못 받은 도로 칸이 있으면 받아서 한 번 더 그린다
-    TripMap.loadTiles(zoomView(P, W, H), "main").then(fresh => { if (fresh && box.isConnected && box.dataset.plan === p.id) drawZoom(box, plans, itin); });
+    Promise.all([TripMap.loadTiles(vb, "main"), detail ? TripMap.loadTiles(vb, "detail") : false]).then(([a, b2]) => { if ((a || b2) && box.isConnected && box.dataset.plan === p.id) drawZoom(box, plans, itin); });
   }
 
-  return { plans, calendar, japan, panelList };
+  return { plans, calendar, japan, panelList, PREF_KO, proj, MAIN, SOUTH, allPrefRings };
 })();

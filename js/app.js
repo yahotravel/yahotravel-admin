@@ -68,7 +68,7 @@ window.App = (function () {
     try {
       if (top === "plans" && parts[1]) return await plan(el, parts.slice(1), my);
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
-      if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, {}); }
+      if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, { planId: parts[1] }); }
       if (top === "map") { Shell.setTitle("지도"); return await Overview.japan(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
       location.hash = "#/plans";
     } catch (e) {

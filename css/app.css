@@ -185,6 +185,10 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
   transition: opacity var(--t-base) ease, transform var(--t-base) ease;
 }
 .toast.show { opacity: 1; transform: translateX(-50%); }
+/* 오른쪽 위 알림 (달력 휴일 설명 등) */
+.toast.corner { left: auto; right: 16px; bottom: auto; top: 64px; transform: translateY(-8px); max-width: min(360px, calc(100vw - 32px));
+  border-radius: var(--r-md); padding: 10px 14px; white-space: pre-line; line-height: 1.5; text-align: left; }
+.toast.corner.show { transform: none; }
 
 /* 설정 팝오버 */
 .pop {
@@ -299,44 +303,63 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .year-head { font-size: 13px; color: var(--muted); font-weight: 700; margin: 18px 0 6px; }
 
 /* 달력 */
-.cal-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.cal-nav h1 { margin: 0 8px; min-width: 150px; text-align: center; }
-.cal { border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
-.cal-dow, .cal-week .cells { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.cal-dow div { padding: 6px 8px; font-size: 12px; font-weight: 700; color: var(--muted); background: var(--sunken); border-bottom: 1px solid var(--line); }
-.cal-dow div:first-child, .cal-week .cells div:first-child .n { color: var(--alert); }
-.cal-week { position: relative; border-bottom: 1px solid var(--line); }
-.cal-week:last-child { border-bottom: 0; }
-.cal-week .cells div { min-height: 96px; border-right: 1px solid var(--line); padding: 4px 6px; }
-.cal-week .cells div:last-child { border-right: 0; }
-.cal-week .cells .out { background: var(--bg); }
-.cal-week .cells .out .n { opacity: .45; }
-.cal-week .cells .n { font-size: 12px; font-weight: 700; }
-.cal-week .cells .today .n { background: var(--fg); color: var(--bg) !important; border-radius: 999px; padding: 0 6px; }
-.cal-bar { position: absolute; height: 22px; border-radius: 6px; font-size: 12px; font-weight: 700; padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; text-decoration: none; border: 1px solid transparent; }
-.cal-bar.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.cal-bar.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.cal-bar:hover { outline: 2px solid var(--fg); }
-/* 1년 한눈에 (GitHub 작업 표시 방식) */
-.yg { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 12px 14px; }
-.yg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+/* 달력 = 연도별 1년 보기 (GitHub 작업 표시 방식) */
+.yg-list { display: grid; gap: 14px; }
+.yg { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 12px 14px; }
+.yg-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
 .yg-head b { font-size: 15px; }
 .yg-head span { font-size: 13px; }
-.yg-scroll { overflow: hidden; }
 .yg-grid { display: grid; grid-template-rows: 16px repeat(7, auto); gap: 2px; }
-.yg-c { display: block; aspect-ratio: 1; min-width: 0; border-radius: 2px; background: var(--sunken); outline: 1px solid color-mix(in srgb, var(--fg) 6%, transparent); outline-offset: -1px; }
+.yg-c { display: grid; place-items: center; overflow: hidden; font-size: 8px; line-height: 1; font-weight: 800; font-style: normal; text-decoration: none; color: #C2262D; aspect-ratio: 1; min-width: 0; border-radius: 2px; background: var(--sunken); outline: 1px solid color-mix(in srgb, var(--fg) 6%, transparent); outline-offset: -1px; }
 .yg-c.out { background: transparent; outline: 0; }
+/* 쉬는 날: 한국(일요일 · 공휴일) 옅은 빨강, 일본 공휴일 옅은 파랑, 둘 다면 왼쪽 반 빨강 · 오른쪽 반 파랑.
+   빨강 · 분홍 계열 대표색보다 훨씬 옅게. 플랜이 있는 날은 플랜 색 그대로 두고 아래에 같은 색 줄 */
+.yg { --yg-kr: #E5484D; --yg-jp: #2F7BE5; --yg-kr-l: color-mix(in srgb, var(--yg-kr) 22%, var(--surface)); --yg-jp-l: color-mix(in srgb, var(--yg-jp) 22%, var(--surface)); }
+i.yg-c.kr { background: var(--yg-kr-l); }
+i.yg-c.jp { background: var(--yg-jp-l); }
+i.yg-c.kr.jp { background: linear-gradient(90deg, var(--yg-kr-l) 50%, var(--yg-jp-l) 50%); }
+a.yg-c.kr, a.yg-c.jp { background-repeat: no-repeat; background-position: bottom; background-size: 100% 3px; }
+a.yg-c.kr { background-image: linear-gradient(var(--yg-kr), var(--yg-kr)); }
+a.yg-c.jp { background-image: linear-gradient(var(--yg-jp), var(--yg-jp)); }
+a.yg-c.kr.jp { background-image: linear-gradient(90deg, var(--yg-kr) 50%, var(--yg-jp) 50%); }
+.yg-c .mk { letter-spacing: -.5px; }
+.yg-c .mk.kr { color: #C2262D; }
+.yg-c .mk.jp { color: #1D5FC0; }
+a.yg-c .mk, a.yg-c .nm { color: rgba(0, 0, 0, .75); }
+.yg-c .nm { font-weight: 700; }
+/* 위쪽 켜기 / 끄기 글자 (한국 공휴일 · 일본 공휴일 · 플랜 이름) */
+.yg-key { margin-left: auto; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 10px; min-width: 0; }
+.yg-tog { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 0; font: inherit; font-size: 12px; color: var(--fg); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.yg-tog:not(.on) { color: var(--muted); text-decoration: line-through; }
+.yg-tog:not(.on) .yg-c { opacity: .35; }
+.yg-tog .yg-c { width: 11px; }
 a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
-.yg-c.cur:not(a) { background: color-mix(in srgb, var(--fg) 12%, var(--sunken)); }
 .yg-c.multi { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 45%, transparent); }
 .yg-c.today { outline: 2px solid var(--alert); outline-offset: 0; }
-.yg-m { grid-row: 1; justify-self: start; border: 0; background: none; padding: 0 2px; font: inherit; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.yg-m.on { color: var(--fg); font-weight: 800; }
-.yg-m:hover { color: var(--fg); text-decoration: underline; }
+/* 고른 플랜: 3초마다 흐려졌다 돌아온다 */
+.yg-c.sel { animation: yg-dim 3s ease-in-out infinite; }
+@keyframes yg-dim { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .yg-c.sel { animation: none; outline: 2px solid var(--fg); outline-offset: 0; } }
+.yg-m { grid-row: 1; justify-self: start; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .yg-d { grid-column: 1; font-size: 10px; color: var(--muted); align-self: center; }
 .yg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
 .yg-legend a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; font-size: 13px; }
-.yg-legend a:hover { text-decoration: underline; }
+.yg-legend a:hover, .yg-legend a.on { text-decoration: underline; }
+.yg-legend a.on { font-weight: 700; }
+/* 아래쪽 플랜 요약 */
+.yg-sum { margin-top: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 14px; }
+.yg-sum-head { display: flex; gap: 12px; border-left: 6px solid; padding-left: 12px; }
+.yg-sum-head .ys-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.yg-sum-head .ys-txt b { font-size: 17px; }
+.yg-sum-head .ys-txt span, .yg-sum-head .ys-txt small { font-size: 13px; color: var(--muted); }
+.yg-sum-head .ys-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.yg-days { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.yg-days:empty { display: none; }
+.yg-days li { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.yg-days li b { flex: none; }
+.yg-days li small { flex: none; color: var(--muted); }
+.yg-days li span { min-width: 0; }
+.yg-sum-act { display: flex; gap: 8px; margin-top: 12px; }
 @media (max-width: 560px) { .cal-week .cells div { min-height: 72px; padding: 2px 4px; } .cal-bar { font-size: 11px; height: 18px; padding: 1px 4px; } }
 
 /* 일본 지도 */
@@ -355,6 +378,12 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .jp-muni { fill: var(--surface); stroke: none; }
 .jp-edge { fill: none; stroke: var(--muted); stroke-width: .7; stroke-linejoin: round; opacity: .55; pointer-events: none; }
 .jp-edge.muni { stroke-width: .4; opacity: .18; }   /* 시정촌 경계 — 보일 듯 말 듯 */
+/* 확대 지도: 끌기 · 확대 */
+.jp-zsvg { touch-action: none; cursor: grab; }
+.jp-zsvg:active { cursor: grabbing; }
+.jp-zctl { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.jp-zctl .icon-btn { width: 30px; height: 30px; font-size: 18px; line-height: 1; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+.jp-zctl .icon-btn:disabled { opacity: .35; }
 .jp-inset { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
 .jp-title { position: absolute; left: 12px; top: 10px; font-size: 12px; font-weight: 700; color: var(--muted); }
 

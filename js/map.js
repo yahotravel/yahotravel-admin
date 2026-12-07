@@ -154,7 +154,16 @@ window.TripMap = (function () {
   const tileUrl = (lvl, k) => `${TILE_DIR}/${lvl}/${k}.json?v=${tileVer}`;
   function loadIndex() {
     return tileIndex || (tileIndex = fetch(`${TILE_DIR}/index.json?v=${window.SiteVersion}`).then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(ix => { ix = ix || { tile: 1, main: {}, detail: {} }; tileVer = ix.ver || ""; return ix; }));
+      .then(ix => { ix = ix || { tile: 1, main: {}, detail: {} }; tileVer = ix.ver || ""; noTiles = !Object.keys(ix.main).length; return ix; }));
+  }
+  // 임시: 전국 도로 칸(data/roads/tiles)을 아직 못 만들었으면 플랜별 도로 파일(data/roads/<code>.js)의 도로선을 쓴다.
+  // 칸을 만들어 index.json이 생기면 저절로 칸 쪽으로 넘어간다
+  let noTiles = false;
+  const LVL_CLS = { main: ["m", "t"], detail: ["p"] };
+  function planLines(lvl) {
+    const out = [];
+    for (const r of Object.values(window.TRIP_ROADS || {})) for (const l of r.lines || []) if (LVL_CLS[lvl].includes(l[0])) out.push(l);
+    return out;
   }
   function tileKeys(bb, ix) {
     const t = ix.tile || 1, ks = [];
@@ -172,6 +181,7 @@ window.TripMap = (function () {
   // 지금 기억하고 있는 칸 중 bb에 걸친 선 (그리기는 동기로)
   function linesIn(bb, lvl) {
     if (!tileIndex) return [];
+    if (noTiles) return planLines(lvl);
     const ix = { tile: 1 }, out = [];
     tileKeys(bb, ix).forEach(k => { const ls = tileData[lvl].get(k); if (ls) for (const l of ls) out.push(l); });
     return out;

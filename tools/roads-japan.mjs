@@ -1,5 +1,6 @@
 // 일본 전국 큰길(고속 m · 국도 t · 주요지방도 p)을 칸(1°×1°) 파일로 만든다.
 //   node tools/roads-japan.mjs fetch   — Overpass에서 지역(1°×1°)별로 받아 원본을 tools/roads-src/에 보관 (이미 받은 지역은 건너뜀, OVERPASS_URL로 미러 지정)
+//   (Overpass가 바쁘면) python tools/roads-pbf.py <일본 전체 .osm.pbf> — Geofabrik 일본 파일에서 큰길만 골라 같은 원본 형식으로 쓴다
 //   node tools/roads-japan.mjs build   — 원본으로 가벼운(lite) 칸 파일 data/roads/tiles/{main,detail}/<위도>_<경도>.json 과 index.json 을 만든다
 // 원본(tools/roads-src/, gitignore)은 OSM 좌표 그대로(교차로마다 끊긴 길 단위) 보관하고, 사이트에는 이어 붙이고 단순화한 lite만 올린다.
 //   main = 고속 · 국도 (넓게 볼 때, 여유 있을 때 전부 미리 받아 둔다) / detail = 주요지방도 (가까이 확대할 때 그 칸만)
