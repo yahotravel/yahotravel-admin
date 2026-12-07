@@ -33,6 +33,34 @@ window.Overview = (function () {
       <span>${esc(p.title)}<small>${fmtDate(p.start_date)} · ${p.pax}명</small></span></a>`).join("") : `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`);
   }
 
+  /* ---------- 지도 보기용 3줄 요약: 대표자+테마 / 위치 / 날짜 ---------- */
+  // 날짜: 같은 달이면 2027.4.12 - 15, 달이 다르면 2027.1.30 - 2.2, 해가 다르면 2026.12.30 - 2027.1.2
+  function dateSpan(p) {
+    const s = parse(p.start_date), e = parse(p.end_date);
+    const head = `${s.getFullYear()}.${s.getMonth() + 1}.${s.getDate()}`;
+    if (p.start_date === p.end_date) return head;
+    const tail = s.getFullYear() !== e.getFullYear() ? `${e.getFullYear()}.${e.getMonth() + 1}.${e.getDate()}`
+      : s.getMonth() !== e.getMonth() ? `${e.getMonth() + 1}.${e.getDate()}` : `${e.getDate()}`;
+    return `${head} - ${tail}`;
+  }
+  // 위치 칸이 비었을 때 쓰는 도도부현 한국어 이름 (코드 순서 01~47)
+  const PREF_KO = ("홋카이도 아오모리 이와테 미야기 아키타 야마가타 후쿠시마 이바라키 도치기 군마 사이타마 지바 도쿄 가나가와 니가타 도야마 이시카와 후쿠이 야마나시 나가노 "
+    + "기후 시즈오카 아이치 미에 시가 교토 오사카 효고 나라 와카야마 돗토리 시마네 오카야마 히로시마 야마구치 도쿠시마 가가와 에히메 고치 후쿠오카 사가 나가사키 구마모토 오이타 미야자키 가고시마 오키나와").split(" ");
+  function summaryLines(p) {
+    const who = (p.leader_name || "").trim();
+    const l1 = [who ? `${who}님` : "", (p.theme || "").trim()].filter(Boolean).join(" ") || p.group_name || p.title;
+    const l2 = (p.area_label || "").trim() || (p.pref_codes || []).map(c => PREF_KO[+c - 1] || window.JAPAN_PREFS?.[c]?.name).filter(Boolean).join(" · ") || "위치 미정";
+    return [l1, l2, dateSpan(p)];
+  }
+  function mapPanelList(plans, curId) {
+    return `<div class="panel-sec">플랜 (출발일 역순)</div>` + (plans.length ? plans.map(p => {
+      const [l1, l2, l3] = summaryLines(p);
+      return `<a class="nav-item ${p.id === curId ? "on cur" : ""}" href="#/map/${p.id}" ${p.id === curId ? 'aria-current="page"' : ""}>
+      <span class="day-dot" style="width:12px;height:12px;background:${planColor(p).mid}"></span>
+      <span>${esc(l1)}<small>${esc(l2)}</small><small>${esc(l3)}</small></span></a>`;
+    }).join("") : `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`);
+  }
+
   /* ---------- 플랜 목록 ---------- */
   async function plans(el, ctx) {
     const list = await Store.listPlans();
@@ -164,9 +192,9 @@ window.Overview = (function () {
   let jpIdx = 0;
   async function japan(el, ctx) {
     const list = await Store.listPlans();
-    Shell.setPanel("지도", panelList(list, list[jpIdx]?.id) + `<div class="panel-sec">보는 법</div><div class="muted" style="padding:0 10px;font-size:13px">좌우 버튼으로 플랜을 넘기면 방문 도도부현이 플랜 색으로 칠해지고, 오른쪽에 그 지역의 방문 시정촌이 보입니다.</div>`);
     if (ctx.planId) { const i = list.findIndex(p => p.id === ctx.planId); if (i >= 0) jpIdx = i; }
     if (jpIdx >= list.length) jpIdx = 0;
+    Shell.setPanel("지도", mapPanelList(list, list[jpIdx]?.id) + `<div class="panel-sec">보는 법</div><div class="muted" style="padding:0 10px;font-size:13px">좌우 버튼이나 왼쪽 목록으로 플랜을 고르면 방문 도도부현이 플랜 색으로 칠해지고, 오른쪽에 그 지역의 방문 시정촌이 보입니다.</div>`);
     el.innerHTML = `<div class="jp-head">
         <button class="btn" data-j="-1" ${list.length < 2 ? "disabled" : ""}>${icon("chevron-left", "ic-14")} 최근</button>
         <div class="now" id="jp-now"></div>
@@ -176,7 +204,8 @@ window.Overview = (function () {
     el.onclick = e => { const b = e.target.closest("[data-j]"); if (!b || !list.length) return; jpIdx = (jpIdx + +b.dataset.j + list.length) % list.length; draw(); };
     const draw = async () => {
       const p = list[jpIdx];
-      el.querySelector("#jp-now").innerHTML = p ? `<b>${esc(p.title)}</b><span>${fmtDate(p.start_date, true)} ~ ${fmtDate(p.end_date, true)} · ${jpIdx + 1} / ${list.length}</span> <a href="#/plans/${p.id}" class="btn sm" style="margin-left:6px">열기</a>` : `<b>플랜 없음</b>`;
+      const L = p && summaryLines(p);
+      el.querySelector("#jp-now").innerHTML = p ? `<b>${esc(L[0])}</b><span class="loc">${esc(L[1])}</span><span>${esc(L[2])} · ${jpIdx + 1} / ${list.length}</span> <a href="#/plans/${p.id}" class="btn sm" style="margin-left:6px">열기</a>` : `<b>플랜 없음</b>`;
       document.querySelectorAll(".panel .nav-item").forEach((a, i) => a.classList.toggle("on", i === jpIdx));
       drawAll(el.querySelector("#jp-all"), p);
       let itin = null;

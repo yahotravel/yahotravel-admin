@@ -289,6 +289,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .jp-head .now { flex: 1; min-width: 200px; text-align: center; }
 .jp-head .now b { display: block; font-size: 17px; }
 .jp-head .now span { font-size: 13px; color: var(--muted); }
+.jp-head .now span.loc { display: block; }
 .jp-wrap { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; }
 @media (max-width: 1100px) { .jp-wrap { grid-template-columns: 1fr; } }
 .jp-map { position: relative; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; height: min(72vh, 640px); }

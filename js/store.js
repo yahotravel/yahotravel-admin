@@ -116,11 +116,19 @@ window.Store = (function () {
 
   /* ---------- 플랜 ---------- */
   const LIST_COLS = "id, code, title, group_name, start_date, end_date, pax, status, color, pref_codes, muni_codes";
+  const SUMMARY_COLS = ", leader_name, area_label, theme";   // 20261210000000_plan_summary_fields.sql
+  let hasSummaryCols = true;
   async function listPlans() {
     let rows;
     if (mode === "demo") rows = demoDb().map(d => d.plan);
     else if (isCustomer()) rows = myPlans;
-    else rows = check(await (await client()).from("plans").select(LIST_COLS));
+    else {
+      const c = await client();
+      let r = hasSummaryCols ? await c.from("plans").select(LIST_COLS + SUMMARY_COLS) : null;
+      // 요약 칸 마이그레이션 전이면(열 없음 42703) 예전 칸만 읽는다
+      if (!r || (r.error && r.error.code === "42703")) { hasSummaryCols = false; r = await c.from("plans").select(LIST_COLS); }
+      rows = check(r);
+    }
     return rows.slice().sort((a, b) => b.start_date.localeCompare(a.start_date));
   }
   async function getPlan(id) {
@@ -287,6 +295,7 @@ window.Store = (function () {
   }
 
   return { init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
+    get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
     uploadFile, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
