@@ -178,6 +178,11 @@ window.TripMap = (function () {
       .then(ls => { tileData[lvl].set(k, ls); }).catch(() => { delete tileLoads[lvl + k]; }))));
     return need.length > 0;
   }
+  // 미리 받기(js/offline.js): 범위 bb에 걸친 칸 주소 전부 (main · detail, 목록 index.json 포함)
+  async function tileUrlsIn(bb) {
+    const ix = await loadIndex(), ks = tileKeys(bb, ix);
+    return [`${TILE_DIR}/index.json?v=${window.SiteVersion}`, ...["main", "detail"].flatMap(l => ks.filter(k => ix[l] && ix[l][k]).map(k => tileUrl(l, k)))];
+  }
   // 지금 기억하고 있는 칸 중 bb에 걸친 선 (그리기는 동기로)
   function linesIn(bb, lvl) {
     if (!tileIndex) return [];
@@ -203,7 +208,7 @@ window.TripMap = (function () {
   function create(el, options) {
     options = options || {};
     AREAS = AREAS_OF();
-    const state = { mode: "svg", day: null, car: null, focus: null, legend: true, full: false };
+    const state = { mode: "svg", day: null, car: null, focus: null, legend: !matchMedia("(max-width: 600px)").matches, full: false };   // 휴대폰은 범례를 처음에 숨김
     el.classList.add("map-card");
     el.innerHTML = `
       <div class="map-body">
@@ -213,13 +218,13 @@ window.TripMap = (function () {
         <div class="map-ctrl">
           <button class="icon-btn" data-m="full" title="전체 화면" aria-label="전체 화면">${Shell.icon("maximize")}</button>
           <button class="icon-btn" data-m="api" title="실제 지도 (OpenStreetMap)" aria-label="실제 지도">${Shell.icon("layers")}</button>
-          <button class="icon-btn" data-m="legend" title="범례" aria-label="범례">${Shell.icon("info")}</button>
+          <button class="icon-btn${state.legend ? "" : " on"}" data-m="legend" title="범례" aria-label="범례">${Shell.icon("info")}</button>
           <button class="icon-btn" data-m="zin" title="확대" aria-label="확대">${Shell.icon("plus")}</button>
           <button class="icon-btn" data-m="zout" title="축소" aria-label="축소"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
           <button class="icon-btn" data-m="reset" title="처음으로" aria-label="처음으로">${Shell.icon("rotate-ccw")}</button>
         </div>
         <div class="map-tip"></div>
-        <div class="map-legend">${T().dateLabels.map((l, i) => `<div><i style="background:${Shell.dayColor(i + 1).mid}"></i>${i + 1}일차 ${l}</div>`).join("")}
+        <div class="map-legend"${state.legend ? "" : " hidden"}>${T().dateLabels.map((l, i) => `<div><i style="background:${Shell.dayColor(i + 1).mid}"></i>${i + 1}일차 ${l}</div>`).join("")}
           <div><i style="background:var(--fg);height:10px;width:10px;border-radius:50%"></i>현재 위치</div></div>
       </div>`;
     const svg = el.querySelector("svg.map");
@@ -437,5 +442,5 @@ window.TripMap = (function () {
     }).join("");
   }
 
-  return { create, get AREAS() { return AREAS_OF(); }, areaOf, loadRoads, roadPaths, movePath, thinPath, uniqueEdges, loadTiles, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, shortName, placeLabels, toSegs };
+  return { create, get AREAS() { return AREAS_OF(); }, areaOf, loadRoads, roadPaths, movePath, thinPath, uniqueEdges, loadTiles, tileUrlsIn, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, shortName, placeLabels, toSegs };
 })();

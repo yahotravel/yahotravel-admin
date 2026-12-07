@@ -198,6 +198,34 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .pop .themes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .pop .themes button { padding: 6px 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); cursor: pointer; font-size: 12px; }
 .pop .themes button.on { background: var(--fg); color: var(--bg); font-weight: 700; }
+.icon-btn[hidden] { display: none; }
+/* 추가 기능 아이콘 (공유 · 미리 받기 · 페이지 고정): PC는 헤더(.hdr-acts), 휴대폰(960px 이하)은 설정 창 1행(.pop-acts) */
+.hdr-acts { display: contents; }
+.pop-acts { display: flex; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.pop-acts .pa { border: 1px solid var(--line); background: var(--bg); }
+@media (min-width: 961px) { .pop-acts { display: none; } }
+@media (max-width: 960px) { .hdr-acts { display: none; } }
+.pa.done { color: #15803d; background: color-mix(in srgb, #22c55e 18%, var(--surface)); border-color: #22c55e; }   /* 미리 받기 끝남 = 녹색 */
+.pa.busy { animation: pa-busy 1s ease-in-out infinite; }
+@keyframes pa-busy { 50% { opacity: .35; } }
+.themes button { white-space: nowrap; letter-spacing: -.3px; }
+/* 헤더 설정 창: 맨 위 재생 막대(일정 탭) · 맨 아래 「상세 설정 ›」 */
+.pop:has(.pop-extra) { width: min(360px, calc(100vw - 16px)); }
+.pop .pop-extra { margin: 0 0 8px; padding: 0 0 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; background: none; }
+.pop-more { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--fg); text-decoration: none; }
+.pop-more:hover { text-decoration: underline; }
+/* 설정 페이지 */
+.set-page { max-width: 520px; }
+.set-page .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+.set-page .row:last-child { border-bottom: 0; }
+.set-page .themes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.set-page .themes button { padding: 6px 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); cursor: pointer; font-size: 12px; color: var(--fg); }
+.set-page .themes button.on { background: var(--fg); color: var(--bg); font-weight: 700; }
+/* 헤더 「지도 고정」: 지도 위 · 일정 아래로 쌓이는 화면(1100px 이하)에서만. 끄면 일정 상자를 자르지 않고 페이지째 스크롤 */
+@media (min-width: 1101px) { [data-act="mapfix"] { display: none !important; } }
+@media (max-width: 1100px) { .app:not(.map-fixed) .full-grid .side { max-height: none; overflow: visible; } }
+/* 휴대폰: 지도 출처 · 제목 글자는 생략 (범례는 처음에 숨김 — map.js) */
+@media (max-width: 600px) { .map-src, .jp-title, .jp-src { display: none; } }
 .modal-bg { position: fixed; inset: 0; background: var(--scrim); display: none; place-items: center; z-index: 150; }
 .modal-bg.open { display: grid; }
 .modal { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; width: min(440px, 92vw); }

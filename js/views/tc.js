@@ -69,7 +69,10 @@ window.TcView = (function () {
           <div class="card now-card" id="mv"></div>
         </div>
         <div id="map" class="now-map"></div></div>` : subnav(plan, sub) + `
-      <div class="card simbar2" id="simbar">
+      <div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
+    // 재생 막대(날짜 · 이전 · 재생 · 다음 · 지금 · 고정): PC는 지도 위 그대로, 휴대폰(960px 이하)만 헤더 설정 창(톱니) 안에. 헤더에 「지도 고정」(일정 탭)
+    const bar = document.createElement("div");   // 재생 막대를 잠시 담는 그릇 (막대 자체는 sbar — 설정 창으로 옮겨 다닌다)
+    if (!NOW) { bar.innerHTML = `<div class="card simbar2" id="simbar">
         <div class="sb-title"><button class="sb-date" id="sb-date" title="날짜 바꾸기"></button><span class="sb-name" id="sb-name"></span></div>
         <div class="sb-btns">
           <button class="icon-btn" id="prev" title="이전 일정" aria-label="이전 일정">${icon("skip-back")}</button>
@@ -79,10 +82,19 @@ window.TcView = (function () {
           <button class="icon-btn" id="pin" title="고정 (안 하면 잠시 뒤 지금으로 돌아옴)" aria-label="고정">${icon("pin")}</button>
         </div>
         <div class="sb-days" id="sb-days" hidden>${T.dates.map((dt, i) => `<button data-d="${i + 1}">${esc(T.dateLabels[i] || dt)} · ${i + 1}일차</button>`).join("")}</div>
-      </div>
-      <div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
+      </div>`; }
+    const sbar = bar.firstElementChild || bar;
+    const narrowQ = matchMedia("(max-width: 960px)");
+    function placeBar() {
+      if (NOW || !el.isConnected) return;
+      if (narrowQ.matches) { Shell.setHeaderExtra(sbar); if (sbar.parentElement === el) sbar.remove(); }
+      else { Shell.setHeaderExtra(null); sbar.classList.remove("pop-extra"); const g = el.querySelector(".full-grid"); if (g && sbar.nextElementSibling !== g) g.before(sbar); }
+    }
+    placeBar();
+    narrowQ.addEventListener("change", placeBar);
+    Shell.setMapFix(!NOW);
 
-    const $ = s => el.querySelector(s);
+    const $ = s => el.querySelector(s) || (sbar.matches(s) ? sbar : sbar.querySelector(s));
     function liveT() {
       const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date());
       const g = k => parts.find(p => p.type === k).value;
@@ -190,7 +202,7 @@ window.TcView = (function () {
         $("#play").classList.toggle("on", L > 0);
         $("#pin").classList.toggle("on", st.pin);
         $("#tonow").classList.toggle("on", st.mode === "live");
-        el.querySelectorAll("#sb-days button").forEach(b => b.classList.toggle("on", +b.dataset.d === d));
+        $("#sb-days").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.d === d));
       } else {
         const L = liveT();
         $("#clock").innerHTML = `${dateOf(L.t)} ${hhmm(L.min)} <span class="muted" style="font-size:13px">JST${L.t < 0 ? " · 출발 D-" + Math.ceil(-L.t / DAY) : L.t > END ? " · 행사 종료" : ""}</span>`;
@@ -269,7 +281,7 @@ window.TcView = (function () {
       $("#pin").onclick = () => { st.pin = !st.pin; act(); draw(); Shell.toast(st.pin ? "고정 — 지금으로 돌아가지 않습니다" : `고정 해제 — ${cfg().snap}초 뒤 지금으로 돌아갑니다`); };
       $("#sb-date").onclick = () => { $("#sb-days").hidden = !$("#sb-days").hidden; act(); };
       $("#sb-days").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("#sb-days").hidden = true; const f = ITEMS.find(x => x.d === +b.dataset.d); if (f) jump(f.a); };
-      ["pointerdown", "wheel", "keydown", "touchstart"].forEach(ev => el.addEventListener(ev, act, { passive: true }));
+      ["pointerdown", "wheel", "keydown", "touchstart"].forEach(ev => { el.addEventListener(ev, act, { passive: true }); sbar.addEventListener(ev, act, { passive: true }); });
     }
     if (NOW) $("#gps").onclick = () => {
       if (!navigator.geolocation) return Shell.toast("이 기기는 위치를 지원하지 않습니다");
@@ -291,16 +303,17 @@ window.TcView = (function () {
         const h = sc.getBoundingClientRect().bottom - mb.getBoundingClientRect().top - 16;
         mb.style.height = Math.max(innerWidth > 900 ? 360 : 220, h) + "px"; return;
       }
-      const box = $("#all-days"), bar = $("#simbar");
-      if (!box || !bar || !sc || !el.isConnected) return;
-      if (innerWidth > 1100) { box.style.maxHeight = ""; return; }
+      const box = $("#all-days"), grid = el.querySelector(".full-grid");
+      if (!box || !grid || !sc || !el.isConnected) return;
+      // 넓은 화면(지도 · 일정 나란히) 또는 지도 고정을 끈 좁은 화면: 상자 높이를 자르지 않는다 (페이지째 스크롤)
+      if (innerWidth > 1100 || !document.querySelector(".app.map-fixed")) { box.style.maxHeight = ""; return; }
       const nav = el.querySelector(".subnav"), navH = nav && getComputedStyle(nav).position === "sticky" ? nav.offsetHeight : 0;
-      const gap = box.getBoundingClientRect().top - bar.getBoundingClientRect().top;
+      const gap = box.getBoundingClientRect().top - grid.getBoundingClientRect().top;
       box.style.maxHeight = Math.max(200, sc.clientHeight - navH - gap - 12) + "px";
     }
     addEventListener("resize", fitList);
     const oldDispose = dispose;
-    dispose = function () { removeEventListener("resize", fitList); oldDispose(); };
+    dispose = function () { removeEventListener("resize", fitList); narrowQ.removeEventListener("change", placeBar); oldDispose(); };
     draw();
     fitList();
     let lastLive = 0;

@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v41";
+window.SiteVersion = "20261209v45";
 
 window.Shell = (function () {
   const ICONS = {
@@ -116,6 +116,7 @@ window.Shell = (function () {
         <a class="logo" href="#/plans" title="야호트래블 플랜 관리">Y</a>
         ${(o.rail || []).map(r => `<a class="rail-btn" data-rail="${r.id}" href="#/${r.id}" title="${r.label}" aria-label="${r.label}">${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("")}
         <div class="spacer"></div>
+        ${o.settingsPage ? `<a class="rail-btn" data-rail="settings" href="#/settings" title="설정" aria-label="설정">${icon("gear")}<span class="rail-lbl">설정</span></a>` : ""}
         <div class="rail-foot"></div>
       </nav>
       <aside class="panel" aria-label="패널">
@@ -132,7 +133,8 @@ window.Shell = (function () {
           </div>
           <div class="tabs-wrap"><div class="tabs" role="tablist"></div></div>
           <div class="right">
-            <button class="icon-btn" data-act="share" title="이 화면 주소 복사" aria-label="주소 복사">${icon("share")}</button>
+            <span class="hdr-acts"></span>
+            <button class="icon-btn" data-act="mapfix" title="지도 고정" aria-label="지도 고정" hidden>${icon("map")}</button>
             <button class="icon-btn" data-act="settings" title="설정" aria-label="설정">${icon("gear")}</button>
           </div>
           <div class="pop" id="settings-pop"></div>
@@ -144,6 +146,7 @@ window.Shell = (function () {
       <div class="modal-bg" id="modal"><div class="modal"></div></div>`;
     document.body.prepend(app);
     if (o.railFoot) app.querySelector(".rail-foot").innerHTML = o.railFoot();
+    refreshActs(); window.addEventListener("hashchange", refreshActs);   // 고정 표시는 주소마다 다르다
 
     app.addEventListener("click", e => {
       const a = e.target.closest("[data-act]");
@@ -154,6 +157,7 @@ window.Shell = (function () {
         else if (act === "drawer-close") app.classList.remove("drawer");
         else if (act === "share") copyText(location.href, "주소를 복사했습니다");
         else if (act === "settings") toggleSettings();
+        else if (act === "mapfix") { const s = readSettings(); s.mapFixed = !s.mapFixed; saveSettings(s); applyMapFix(); Shell.toast(s.mapFixed ? "지도 고정 — 일정만 아래 상자 안에서 넘깁니다" : "지도 고정 해제 — 화면을 밀면 지도가 위로 올라갑니다"); }
         return;
       }
       // 패널 · 레일 안의 링크를 누르면 휴대폰 서랍은 닫는다
@@ -164,7 +168,9 @@ window.Shell = (function () {
     });
     document.addEventListener("click", e => {
       const pop = document.getElementById("settings-pop");
-      if (pop.classList.contains("open") && !e.target.closest("#settings-pop") && !e.target.closest('[data-act="settings"]')) pop.classList.remove("open");
+      // composedPath: 창 안 버튼을 누르면 창을 다시 그려 그 버튼이 문서에서 떨어져도 「창 안」으로 본다
+      const path = e.composedPath ? e.composedPath() : [];
+      if (pop.classList.contains("open") && !path.includes(pop) && !e.target.closest("#settings-pop") && !e.target.closest('[data-act="settings"]')) pop.classList.remove("open");
     });
     document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
   }
@@ -198,11 +204,64 @@ window.Shell = (function () {
     try { localStorage.setItem(PANEL_KEY, app.classList.contains("panel-closed") ? "closed" : "open"); } catch (e) { /* 무시 */ }
   }
 
-  function toggleSettings() {
-    const pop = document.getElementById("settings-pop");
-    const s = readSettings();
-    pop.innerHTML = `
-      ${opts.settingsExtra ? opts.settingsExtra() : ""}
+  /* 설정 화면 구성
+   *  · 헤더 설정 창(톱니): 테마 + (화면이 넣어 준 것: 일정 탭의 재생 막대) + 맨 아래 「상세 설정 ›」
+   *  · 설정 페이지(#/settings, 레일 톱니): 모든 설정
+   *  · 고객 공유 화면(bare)은 설정 페이지가 없으니 헤더 창에 모든 설정 */
+  let headerExtra = null;   // 헤더 설정 창 맨 위에 넣을 요소 (setHeaderExtra)
+  function setHeaderExtra(node) { headerExtra = node || null; }
+  /* 설정 창 1행 = 추가 기능 아이콘: 페이지 공유 · 미리 받기(플랜 화면만 — setPrefetch) · 페이지 고정(다시 열 때 이 화면, 앱에 하나만) */
+  const HOME_KEY = "yaho_admin_home_v1";
+  const pinnedHome = () => { try { return localStorage.getItem(HOME_KEY) || ""; } catch (e) { return ""; } };
+  const isPinnedHere = () => { const h = pinnedHome(); return !!h && h === location.hash; };
+  let prefetch = null, dlBusy = null;   // prefetch: { run(onProgress) → Promise, status() → { at, bytes, files } | null }
+  function setPrefetch(o) { prefetch = o || null; refreshActs(); }
+  function dlTitle() {
+    if (dlBusy) return `미리 받는 중… ${dlBusy[0]} / ${dlBusy[1]}`;
+    return prefetch && prefetch.status() ? "미리 받음 (누르면 다시 받기)" : "미리 받기 — 일정 · 지도 · 파일을 기기에 받아 두면 통신 없이 열립니다";
+  }
+  // 아이콘만: 공유 · 미리 받기(플랜 화면만, 받았으면 녹색) · 페이지 고정. PC는 헤더에, 휴대폰은 설정 창 1행에 (css가 고른다)
+  function actsInner() {
+    const pinned = isPinnedHere(), bare = !opts.settingsPage;
+    const b = (k, ic, title, cls) => `<button type="button" class="icon-btn pa ${cls || ""}" data-pa="${k}" title="${esc(title)}" aria-label="${esc(title)}">${icon(ic)}</button>`;
+    return b("share", "share", "이 페이지 주소 공유")
+      + (!bare && prefetch ? b("dl", "download", dlTitle(), dlBusy ? "busy" : prefetch.status() ? "done" : "") : "")
+      + (!bare ? b("pin", "pin", pinned ? "고정됨 — 누르면 풀기 (다시 열면 기본 화면)" : "페이지 고정 — 다시 열 때 이 화면으로 시작 (하나만)", pinned ? "on" : "") : "");
+  }
+  const actsHtml = () => `<div class="pop-acts">${actsInner()}</div>`;
+  // 헤더 · 설정 창의 아이콘을 지금 상태로 다시 그린다 (화면 이동 · 받기 진행 · 고정 바꿈)
+  function refreshActs() {
+    if (!app) return;
+    const h = app.querySelector(".hdr-acts"); if (h) { h.innerHTML = actsInner(); wireActs(h); }
+    const p = app.querySelector("#settings-pop .pop-acts"); if (p) { p.innerHTML = actsInner(); wireActs(p); }
+  }
+  function wireActs(box) {
+    box.querySelectorAll("[data-pa]").forEach(b => b.onclick = async () => {
+      const k = b.dataset.pa;
+      if (k === "share") {
+        if (navigator.share && isNarrow()) navigator.share({ title: document.title, url: location.href }).catch(() => {});
+        else copyText(location.href, "이 페이지 주소를 복사했습니다");
+      } else if (k === "pin") {
+        const on = isPinnedHere();
+        try { if (on) localStorage.removeItem(HOME_KEY); else localStorage.setItem(HOME_KEY, location.hash); } catch (e) { /* 무시 */ }
+        toast(on ? "고정을 풀었습니다 — 다시 열면 기본 화면" : "고정했습니다 — 다시 열면 이 화면으로 시작합니다 (앞의 고정은 풀림)");
+        refreshActs();
+      } else if (k === "dl" && prefetch && !dlBusy) {
+        const pf = prefetch; dlBusy = [0, 0]; refreshActs(); toast("미리 받기를 시작했습니다");
+        try {
+          await pf.run((d, t) => { dlBusy = [d, t]; app.querySelectorAll('[data-pa="dl"]').forEach(x => { x.title = dlTitle(); }); });
+          dlBusy = null; toast("미리 받았습니다 — 통신 없이도 열립니다");
+        } catch (e) { dlBusy = null; toast("미리 받지 못했습니다: " + (e.message || e)); }
+        refreshActs();
+      }
+    });
+  }
+  function themeHtml(s) {
+    return `<div class="row" style="display:block"><div style="margin-bottom:6px">테마</div>
+        <div class="themes">${THEMES.map(([v, l]) => `<button data-theme="${v}" class="${s.theme === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+  }
+  function allSettingsHtml(s) {
+    return `${opts.settingsExtra ? opts.settingsExtra() : ""}
       <div class="row"><span>일정 재생 · 일정마다</span>
         <span class="seg">${[2, 3, 5, 8].map(v => `<button data-dwell="${v}" class="${(s.dwell || 3) == v ? "on" : ""}">${v}초</button>`).join("")}</span></div>
       <div class="row"><span>고정 안 하면 지금으로</span>
@@ -211,16 +270,54 @@ window.Shell = (function () {
         <span class="seg">${[["ja", "일본어"], ["ko", "한국어"]].map(([v, l]) => `<button data-pl="${v}" class="${(s.placeLang || "ja") === v ? "on" : ""}">${l}</button>`).join("")}</span></div>
       <div class="row"><span>글자 크기</span>
         <span class="seg">${[[0.9, "작게"], [1, "보통"], [1.15, "크게"]].map(([v, l]) => `<button data-fs="${v}" class="${(s.fontScale || 1) == v ? "on" : ""}">${l}</button>`).join("")}</span></div>
-      <div class="row" style="display:block"><div style="margin-bottom:6px">테마</div>
-        <div class="themes">${THEMES.map(([v, l]) => `<button data-theme="${v}" class="${s.theme === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`;
-    pop.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => { s.theme = b.dataset.theme; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
-    pop.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { s.placeLang = b.dataset.pl; saveSettings(s); pop.classList.remove("open"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
-    pop.querySelectorAll("[data-dwell]").forEach(b => b.onclick = () => { s.dwell = +b.dataset.dwell; saveSettings(s); pop.classList.remove("open"); toggleSettings(); });
-    pop.querySelectorAll("[data-snap]").forEach(b => b.onclick = () => { s.snapBack = +b.dataset.snap; saveSettings(s); pop.classList.remove("open"); toggleSettings(); });
-    pop.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => { s.fontScale = +b.dataset.fs; saveSettings(s); applySettings(s); pop.classList.remove("open"); toggleSettings(); });
-    if (opts.onSettings) opts.onSettings(pop);
+      ${themeHtml(s)}`;
+  }
+  // 버튼을 누르면 저장 · 적용하고 rerender()로 다시 그린다 (상호 표기는 화면을 다시 연다)
+  function wireSettings(box, rerender) {
+    const s = readSettings();
+    const set = (k, v, apply) => { s[k] = v; saveSettings(s); if (apply) applySettings(s); rerender(); };
+    box.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => set("theme", b.dataset.theme, true));
+    box.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => set("fontScale", +b.dataset.fs, true));
+    box.querySelectorAll("[data-dwell]").forEach(b => b.onclick = () => set("dwell", +b.dataset.dwell));
+    box.querySelectorAll("[data-snap]").forEach(b => b.onclick = () => set("snapBack", +b.dataset.snap));
+    box.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { s.placeLang = b.dataset.pl; saveSettings(s); document.getElementById("settings-pop").classList.remove("open"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    if (opts.onSettings) opts.onSettings(box);
+  }
+  function renderPop() {
+    const pop = document.getElementById("settings-pop"), s = readSettings(), full = !opts.settingsPage;
+    pop.innerHTML = actsHtml() + (full ? allSettingsHtml(s) : themeHtml(s))
+      + (full ? `<div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`
+        : `<a class="pop-more" href="#/settings">상세 설정 ${icon("chevron-right", "ic-14")}</a>`);
+    if (headerExtra) { headerExtra.classList.add("pop-extra"); pop.querySelector(".pop-acts").after(headerExtra); }
+    wireSettings(pop, renderPop); wireActs(pop);
+    const more = pop.querySelector(".pop-more"); if (more) more.onclick = () => pop.classList.remove("open");
+  }
+  function toggleSettings() {
+    const pop = document.getElementById("settings-pop");
+    if (!pop.classList.contains("open")) renderPop();
     pop.classList.toggle("open");
+  }
+  // 설정 페이지: 모든 설정 + 돌아가기(들어오기 전 화면으로)
+  function settingsPage(el, backHref) {
+    const draw = () => {
+      el.innerHTML = `<div class="spread"><div><h1>설정</h1><p class="sub">이 기기(브라우저)에만 저장됩니다</p></div>
+          <a class="btn" href="${esc(backHref || "#/plans")}">${icon("chevron-left", "ic-14")} 돌아가기</a></div>
+        <div class="card set-page">${allSettingsHtml(readSettings())}</div>
+        <p class="muted" style="font-size:12px">${window.AppVersion} · ${window.SiteVersion}</p>`;
+      wireSettings(el.querySelector(".set-page"), draw);
+    };
+    draw();
+  }
+  /* 헤더 「지도 고정」 (일정 탭, 지도 위 · 일정 아래로 쌓이는 좁은 화면에서만 버튼이 보인다 — css)
+   *  · 끔(기본): 지도와 일정이 한 페이지로 이어져, 화면을 밀면 지도가 위로 올라가고 일정은 상자 안 스크롤 없이 전부 펼친다
+   *  · 켬: 지도를 화면 위에 두고 일정만 아래 상자 안에서 넘긴다 (재생하며 지도를 계속 볼 때) */
+  function setMapFix(on) { const b = app && app.querySelector('[data-act="mapfix"]'); if (b) b.hidden = !on; applyMapFix(); }
+  function applyMapFix() {
+    if (!app) return;
+    const b = app.querySelector('[data-act="mapfix"]'), fixed = !!readSettings().mapFixed && b && !b.hidden;
+    app.classList.toggle("map-fixed", fixed);
+    if (b) { b.classList.toggle("on", fixed); b.title = fixed ? "지도 고정 풀기" : "지도 고정"; b.setAttribute("aria-label", b.title); }
+    window.dispatchEvent(new Event("resize"));
   }
 
   function copyText(text, okMsg) {
@@ -301,6 +398,6 @@ window.Shell = (function () {
     return { p: c, fill: `var(--pc${c}-fill)`, ink: `var(--pc${c}-ink)`, mid: `var(--pc${c}-mid)` };
   }
 
-  return { mount, setRail, setRailHref, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
+  return { mount, setRail, setRailHref, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
     won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, setPlanOrder, isNarrow, readSettings, placeName, ck, telSearch };
 })();

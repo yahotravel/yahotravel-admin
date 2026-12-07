@@ -10,7 +10,38 @@ window.Store = (function () {
   const MODE_KEY = "yaho_admin_mode_v1";        // sessionStorage: "demo" 이면 데모
   const DEMO_KEY = "yaho_admin_demo_v1";        // localStorage: 데모에서 고친 내용
   const DEMO_ROLE_KEY = "yaho_admin_demo_role_v1";
-  let sb = null, user = null, profile = null, mode = null, myPlans = null;
+  let sb = null, user = null, profile = null, mode = null, myPlans = null, offline = false;
+
+  /* ---------- 미리 받은 자료 (js/offline.js가 채운다) ----------
+   * localStorage yaho_admin_offline_v1 = { who: 로그인한 사람(역할 · 이름), plans: { <id>: { plan, at, bytes, files, end } } }
+   * 통신이 안 되면 로그인 · 플랜 목록 · 플랜 자료를 여기서 꺼낸다. 고객 명단 · 원가는 넣지 않는다.
+   * 파일(홍보 PDF · 현장 서류)은 Cache Storage "yaho-files-v1"에 경로별로. 로그아웃하면 둘 다 지운다 */
+  const OFF_KEY = "yaho_admin_offline_v1", FILES_CACHE = "yaho-files-v1";
+  const fileKey = path => new URL("offline-file/" + encodeURIComponent(path), location.href).href;
+  function snap() { try { return JSON.parse(localStorage.getItem(OFF_KEY) || "{}"); } catch (e) { return {}; } }
+  function saveSnap(o) { try { localStorage.setItem(OFF_KEY, JSON.stringify(o)); return true; } catch (e) { return false; } }
+  function snapPlan(p, meta) {
+    const o = snap(); o.plans = o.plans || {};
+    if (mode === "live" && !offline) o.who = { role: role(), name: state().name, email: user ? user.email : null, staff: !!profile };   // 데모는 오프라인 로그인 대상이 아니다
+    o.plans[p.id] = Object.assign({}, o.plans[p.id], meta, { plan: p });
+    return saveSnap(o);
+  }
+  function dropSnapPlan(id) { const o = snap(); if (o.plans) delete o.plans[id]; saveSnap(o); }
+  async function clearOffline() {
+    localStorage.removeItem(OFF_KEY);
+    if (window.caches) await caches.delete(FILES_CACHE).catch(() => {});
+  }
+  const snapRows = () => Object.values(snap().plans || {}).map(x => x.plan);
+  const isNetErr = e => !navigator.onLine || e instanceof TypeError || /fetch|network|sdk|Failed/i.test(e && e.message || "");
+  // 통신 없이 시작: 마지막으로 미리 받을 때 로그인했던 사람으로 연다 (DB 고치기는 안 된다)
+  function enterOffline() {
+    const w = snap().who; if (!w) return false;
+    offline = true; mode = "live";
+    user = { email: w.email };
+    profile = w.staff ? { is_active: true, role: w.role, display_name: w.name } : null;
+    myPlans = w.staff ? null : snapRows();
+    return true;
+  }
 
   /* ---------- Supabase 불러오기 ---------- */
   function loadSdk() {
@@ -54,11 +85,16 @@ window.Store = (function () {
     if (q.has("error")) oauthError = q.get("error_description") || q.get("error");
     if (fromOAuth) sessionStorage.removeItem(MODE_KEY);
     if (sessionStorage.getItem(MODE_KEY) === "demo") { mode = "demo"; return state(); }
+    if (!navigator.onLine && enterOffline()) return state();
     try {
       const c = await client();
       const { data } = await c.auth.getSession();
       if (data.session) { user = data.session.user; await loadProfile(); mode = "live"; }
-    } catch (e) { if (fromOAuth) oauthError = oauthError || e.message; /* 통신 안 됨 → 로그인 화면에서 데모 선택 가능 */ }
+    } catch (e) {
+      if (fromOAuth) oauthError = oauthError || e.message;
+      else if (isNetErr(e) && enterOffline()) return state();   // 통신 안 됨 + 미리 받은 자료 있음 → 그것으로
+      /* 그 밖에는 로그인 화면에서 데모 선택 가능 */
+    }
     if (fromOAuth) history.replaceState(null, "", location.pathname + location.hash);
     return state();
   }
@@ -88,7 +124,8 @@ window.Store = (function () {
   }
   async function signOut() {
     if (mode === "live") { try { await (await client()).auth.signOut(); } catch (e) { /* 이미 끊김 */ } }
-    user = null; profile = null; mode = null; myPlans = null; sessionStorage.removeItem(MODE_KEY);
+    user = null; profile = null; mode = null; myPlans = null; offline = false; sessionStorage.removeItem(MODE_KEY);
+    await clearOffline();   // 이 기기에 받아 둔 일정 · 파일도 지운다
   }
   function startDemo() { sessionStorage.setItem(MODE_KEY, "demo"); mode = "demo"; return state(); }
   function setDemoRole(r) { localStorage.setItem(DEMO_ROLE_KEY, r); }
@@ -122,12 +159,13 @@ window.Store = (function () {
     let rows;
     if (mode === "demo") rows = demoDb().map(d => d.plan);
     else if (isCustomer()) rows = myPlans;
+    else if (offline) rows = snapRows();
     else {
       const c = await client();
       let r = hasSummaryCols ? await c.from("plans").select(LIST_COLS + SUMMARY_COLS) : null;
       // 요약 칸 마이그레이션 전이면(열 없음 42703) 예전 칸만 읽는다
       if (!r || (r.error && r.error.code === "42703")) { hasSummaryCols = false; r = await c.from("plans").select(LIST_COLS); }
-      rows = check(r);
+      try { rows = check(r); } catch (e) { if (!isNetErr(e) || !snapRows().length) throw e; rows = snapRows(); }
     }
     Shell.setPlanOrder(rows);   // 대표색은 출발일 순서로 정해진다
     return rows.slice().sort((a, b) => b.start_date.localeCompare(a.start_date));
@@ -135,7 +173,11 @@ window.Store = (function () {
   async function getPlan(id) {
     if (mode === "demo") { const d = demoOf(id); if (!d) throw new Error("not found"); return isCustomer() ? customerize(d.plan) : d.plan; }
     if (isCustomer()) { const p = myPlans.find(x => x.id === id); if (!p) throw new Error("not found"); return p; }
-    const rows = check(await (await client()).from("plans").select("*").eq("id", id));
+    const saved = () => { const x = (snap().plans || {})[id]; return x && x.plan; };
+    if (offline) { const p = saved(); if (!p) throw new Error("미리 받지 않은 플랜입니다 (통신 없음)"); return p; }
+    let rows;
+    try { rows = check(await (await client()).from("plans").select("*").eq("id", id)); }
+    catch (e) { const p = isNetErr(e) && saved(); if (p) return p; throw e; }
     if (!rows[0]) throw new Error("not found");
     return rows[0];
   }
@@ -237,7 +279,20 @@ window.Store = (function () {
     check(await (await client()).storage.from("plan-files").upload(path, file, { upsert: false }));
     return path;
   }
+  // 미리 받은 파일이 있으면 그것(통신 없이), 없으면 5분짜리 주소
+  async function cachedFile(path) {
+    if (!window.caches) return null;
+    const r = await caches.open(FILES_CACHE).then(c => c.match(fileKey(path))).catch(() => null);
+    return r ? r.blob() : null;
+  }
+  async function storeFile(path, blob) { const c = await caches.open(FILES_CACHE); await c.put(fileKey(path), new Response(blob, { headers: { "Content-Type": blob.type || "application/octet-stream" } })); }
+  async function dropFiles(prefix) {
+    if (!window.caches) return;
+    const c = await caches.open(FILES_CACHE), ks = await c.keys(), pre = fileKey(prefix);
+    await Promise.all(ks.filter(k => k.url.startsWith(pre)).map(k => c.delete(k)));
+  }
   async function fileUrl(path) {
+    const hit = await cachedFile(path); if (hit) return URL.createObjectURL(hit);
     if (mode === "demo") return null;
     return check(await (await client()).storage.from("plan-files").createSignedUrl(path, 300)).signedUrl;
   }
@@ -295,7 +350,8 @@ window.Store = (function () {
     return check(await c.rpc("get_shared_plan", { p_token: token }));
   }
 
-  return { init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
+  return { get offline() { return offline; }, snap, snapPlan, dropSnapPlan, clearOffline, cachedFile, storeFile, dropFiles,
+    init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,

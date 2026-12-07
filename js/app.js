@@ -5,6 +5,7 @@
  *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · now(지금) · people(고객정보) · schedule(일정) · customer(고객) · sos(긴급)
  *   #/calendar                    달력 (레일 2)
  *   #/map[/<id>]                  지도 (레일 3)
+ *   #/settings                    설정 페이지 (레일 아래 톱니) — 「돌아가기」는 들어오기 전 화면으로
  *   볼 수 있는 플랜: 관리자 · 내부직원 = 전체 / TC = 배정된 플랜 / 고객 = 본인이 참가한 플랜 (DB 권한이 판단)
  *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 지금 · 고객정보 · 일정 · 고객 · 긴급 / 고객 = 지금 · 고객 · 긴급
  */
@@ -13,7 +14,7 @@ window.App = (function () {
   const TABS = { admin: "관리자", now: "지금", people: "고객정보", schedule: "일정", customer: "고객", promo: "홍보", sos: "긴급" };
   const GOOGLE_G = '<svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true" style="background:#fff;border-radius:50%;padding:1px"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
   const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)", customer: "고객" };
-  let planCache = {}, dispose = null, seq = 0;
+  let planCache = {}, dispose = null, seq = 0, backHash = "#/plans";   // backHash: 설정 페이지의 「돌아가기」 = 들어오기 전 화면
 
   function tabsFor(role) {
     if (["admin", "staff"].includes(role)) return ["admin", "now", "people", "schedule", "customer", "promo", "sos"];
@@ -37,7 +38,7 @@ window.App = (function () {
 
   async function start() {
     Shell.mount({ rail: [{ id: "plans", icon: "list", label: "플랜" }, { id: "calendar", icon: "calendar", label: "달력" }, { id: "map", icon: "map", label: "지도" }, { id: "events", icon: "flag", label: "행사" }],
-      railFoot, settingsExtra,
+      railFoot, settingsExtra, settingsPage: true,
       onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); pop.classList.remove("open"); Shell.refreshRailFoot(); route(); }) });
     document.addEventListener("click", async e => {
       const b = e.target.closest("[data-app]"); if (!b) return;
@@ -46,8 +47,13 @@ window.App = (function () {
     Shell.view().innerHTML = `<div class="muted">불러오는 중…</div>`;
     await Store.init();
     Shell.refreshRailFoot();
+    // 페이지 고정: 기본 주소(#/plans · 빈 주소)로 열면 고정해 둔 화면으로. 공유 링크처럼 주소를 콕 집어 열면 그대로
+    const home = Shell.pinnedHome();
+    if (home && ["", "#", "#/", "#/plans"].includes(location.hash) && home !== location.hash) history.replaceState(null, "", home);
+    if (Store.offline) Shell.toast("통신이 안 됩니다 — 미리 받은 자료로 엽니다");
     window.addEventListener("hashchange", route);
     route();
+    setTimeout(() => Offline.auto().catch(() => {}), 5000);   // 와이파이면 다가오는 플랜 미리 받기 · 지난 플랜 지우기
   }
 
   function refresh() { planCache = {}; route(); }
@@ -65,8 +71,11 @@ window.App = (function () {
     const top = parts[0] || "plans";
     Shell.setRail(top);
     Shell.setTabs([]);
+    Shell.setHeaderExtra(null); Shell.setMapFix(false); Shell.setPrefetch(null);   // 화면마다 새로 (일정 탭이 재생 막대 · 지도 고정을 다시 건다)
+    if (top !== "settings") backHash = location.hash || "#/plans";
     try {
       if (top === "plans" && parts[1]) return await plan(el, parts.slice(1), my);
+      if (top === "settings") { Shell.setTitle("설정"); Shell.setPanel("설정", ""); return Shell.settingsPage(el, backHash); }
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
       if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, { planId: parts[1] }); }
       if (top === "map") { Shell.setTitle("지도"); return await Overview.japan(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
@@ -84,8 +93,10 @@ window.App = (function () {
     const p = planCache[id];
     window.TRIP = Object.assign({}, p.itinerary, { _prefs: p.pref_codes, _code: p.code, title: p.title });
     const allowed = tabsFor(Store.role());
-    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${Store.isOffice() ? "admin" : "now"}`); return; }
+    // 플랜에 들어오면 기본은 일정 탭 (일정 탭이 없는 고객은 지금 탭)
+    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${allowed.includes("schedule") ? "schedule" : "now"}`); return; }
     Shell.setTitle(p.title);
+    Shell.setPrefetch({ run: cb => Offline.prefetchPlan(id, cb), status: () => Offline.status(id) });   // 설정 창 「미리 받기」
     Shell.setTabs(allowed.map(t => ({ id: t, label: TABS[t], cls: t === "sos" ? "sos" : "" })), tab, t => { location.hash = `#/plans/${id}/${t}`; });
     const list = await Store.listPlans();
     // 왼쪽 목록에서 지금 보는 플랜은 테두리로 강조 (따로 「이 플랜」 칸은 두지 않는다)

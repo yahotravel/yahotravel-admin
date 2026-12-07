@@ -311,7 +311,7 @@ window.Overview = (function () {
     Shell.setPanel("지도", mapPanelList(list, group ? null : list[jpIdx]?.id, group));
     el.innerHTML = `
       <div class="jp-wrap"><div class="jp-map" id="jp-all"></div><div class="jp-map" id="jp-zoom"></div></div>
-      <p class="muted" style="font-size:12px">出典：「国土数値情報（行政区域データ）」（国土交通省）をもとに加工 · 도로 © OpenStreetMap contributors · 먼 태평양 섬 생략</p>`;
+      <p class="muted jp-src" style="font-size:12px">出典：「国土数値情報（行政区域データ）」（国土交通省）をもとに加工 · 도로 © OpenStreetMap contributors · 먼 태평양 섬 생략</p>`;
     if (group) return drawGroup(el, list.filter(p => p.start_date.startsWith(group)), group);
     const draw = async () => {
       const p = list[jpIdx];
