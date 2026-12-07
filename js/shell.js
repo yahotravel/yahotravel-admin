@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v38";
+window.SiteVersion = "20261209v40";
 
 window.Shell = (function () {
   const ICONS = {
@@ -170,7 +170,9 @@ window.Shell = (function () {
   }
 
   function refreshRailFoot() { if (opts && opts.railFoot && app.querySelector(".rail-foot")) app.querySelector(".rail-foot").innerHTML = opts.railFoot(); }
-  function setRail(id) { app.querySelectorAll("[data-rail]").forEach(b => b.classList.toggle("on", b.dataset.rail === id)); }
+  // 화면을 옮길 때마다 레일 주소를 기본(#/<id>)으로 되돌린다. 지도처럼 플랜을 보는 화면은 setRailHref로 그 플랜 주소를 건다
+  function setRail(id) { app.querySelectorAll("[data-rail]").forEach(b => { b.classList.toggle("on", b.dataset.rail === id); b.setAttribute("href", "#/" + b.dataset.rail); }); }
+  function setRailHref(id, href) { const b = app.querySelector(`[data-rail="${id}"]`); if (b) b.setAttribute("href", href); }
   function setTitle(t) { app.querySelector(".header .title").textContent = t || ""; document.title = (t ? t + " — " : "") + "야호트래블 플랜"; }
   function setPanel(title, html) {
     if (!app.querySelector(".panel")) return;
@@ -299,6 +301,6 @@ window.Shell = (function () {
     return { p: c, fill: `var(--pc${c}-fill)`, ink: `var(--pc${c}-ink)`, mid: `var(--pc${c}-mid)` };
   }
 
-  return { mount, setRail, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
+  return { mount, setRail, setRailHref, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
     won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, setPlanOrder, isNarrow, readSettings, placeName, ck, telSearch };
 })();

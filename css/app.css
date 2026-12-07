@@ -76,8 +76,6 @@ svg.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-wid
 .plan-nav .l1 .pdot { margin-left: auto; }
 /* 지도 보기: 고른 연도 · 월 줄 */
 .ptree-y > summary.on, .ptree-m > summary.on { background: var(--active); box-shadow: inset 0 0 0 2px var(--fg); }
-.jp-head .now .jp-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 4px; }
-.jp-head .now .jp-legend a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; font-size: 13px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; position: relative; z-index: 0; }
 .header {
@@ -363,11 +361,6 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 @media (max-width: 560px) { .cal-week .cells div { min-height: 72px; padding: 2px 4px; } .cal-bar { font-size: 11px; height: 18px; padding: 1px 4px; } }
 
 /* 일본 지도 */
-.jp-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-.jp-head .now { flex: 1; min-width: 200px; text-align: center; }
-.jp-head .now b { display: block; font-size: 17px; }
-.jp-head .now span { font-size: 13px; color: var(--muted); }
-.jp-head .now span.loc { display: block; }
 .jp-wrap { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; }
 @media (max-width: 1100px) { .jp-wrap { grid-template-columns: 1fr; } }
 .jp-map { position: relative; background: var(--sea); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; height: min(72vh, 640px); }
@@ -381,6 +374,7 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 /* 확대 지도: 끌기 · 확대 */
 .jp-zsvg { touch-action: none; cursor: grab; }
 .jp-zsvg:active { cursor: grabbing; }
+.jp-view { fill: none; stroke: #E5484D; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }   /* 큰 지도: 작은 지도가 보는 영역 */
 .jp-zctl { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .jp-zctl .icon-btn { width: 30px; height: 30px; font-size: 18px; line-height: 1; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
 .jp-zctl .icon-btn:disabled { opacity: .35; }

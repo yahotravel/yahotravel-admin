@@ -160,6 +160,8 @@ window.Overview = (function () {
     const list = await Store.listPlans();
     const sel = list.find(p => p.id === ctx.planId) || nearestPlan(list);
     Shell.setPanel("달력", planTree(list, sel?.id, (p, on, near) => navItem(p, on, near, `#/calendar/${p.id}`)));
+    // 머리줄 = 「달력: 플랜 이름」 (지도와 같게), 레일의 플랜 · 지도도 이 플랜으로 열리게
+    if (sel) { Shell.setTitle(`달력: ${summaryLines(sel)[0]}`); Shell.setRailHref("plans", `#/plans/${sel.id}`); Shell.setRailHref("map", `#/map/${sel.id}`); }
     const years = new Set([today().getFullYear()]);
     list.forEach(p => { years.add(+p.start_date.slice(0, 4)); years.add(+p.end_date.slice(0, 4)); });
     const grids = () => [...years].sort((x, y) => y - x).map(y => yearGrid(list, y, sel?.id)).join("");
@@ -307,20 +309,16 @@ window.Overview = (function () {
     if (jpIdx === null) jpIdx = Math.max(0, list.indexOf(nearestPlan(list)));
     if (jpIdx >= list.length) jpIdx = 0;
     Shell.setPanel("지도", mapPanelList(list, group ? null : list[jpIdx]?.id, group));
-    el.innerHTML = `<div class="jp-head">
-        <button class="btn" data-j="-1" ${list.length < 2 ? "disabled" : ""}>${icon("chevron-left", "ic-14")} 최근</button>
-        <div class="now" id="jp-now"></div>
-        <button class="btn" data-j="1" ${list.length < 2 ? "disabled" : ""}>이전 ${icon("chevron-right", "ic-14")}</button></div>
+    el.innerHTML = `
       <div class="jp-wrap"><div class="jp-map" id="jp-all"></div><div class="jp-map" id="jp-zoom"></div></div>
       <p class="muted" style="font-size:12px">出典：「国土数値情報（行政区域データ）」（国土交通省）をもとに加工 · 도로 © OpenStreetMap contributors · 먼 태평양 섬 생략</p>`;
-    el.onclick = e => { const b = e.target.closest("[data-j]"); if (!b || !list.length) return;
-      if (group) { location.hash = `#/map/${list[jpIdx].id}`; return; }   // 묶음 보기에서 좌우 버튼 → 플랜 하나씩 보기로
-      jpIdx = (jpIdx + +b.dataset.j + list.length) % list.length; draw(); };
     if (group) return drawGroup(el, list.filter(p => p.start_date.startsWith(group)), group);
     const draw = async () => {
       const p = list[jpIdx];
       const L = p && summaryLines(p);
-      el.querySelector("#jp-now").innerHTML = p ? `<b>${esc(L[0])}</b><span class="loc">${esc(L[1])}</span><span>${esc(L[2])} · ${jpIdx + 1} / ${list.length}</span> <a href="#/plans/${p.id}" class="btn sm" style="margin-left:6px">열기</a>` : `<b>플랜 없음</b>`;
+      // 머리줄 = 「지도: 플랜 이름」, 레일의 플랜 · 달력도 이 플랜으로 열리게
+      Shell.setTitle(p ? `지도: ${L[0]}` : "지도");
+      if (p) { Shell.setRailHref("plans", `#/plans/${p.id}`); Shell.setRailHref("calendar", `#/calendar/${p.id}`); }
       // 목록에서 지금 플랜 강조 — 접힌 묶음 안이면 펼쳐서 보이게
       document.querySelectorAll(".panel .nav-item").forEach(a => {
         const on = !!p && a.getAttribute("href") === `#/map/${p.id}`;
@@ -346,8 +344,7 @@ window.Overview = (function () {
   async function drawGroup(el, plans, key) {
     const label = key.length === 4 ? `${key}년` : `${key.slice(0, 4)}년 ${+key.slice(5)}월`;
     const prefs = [...new Set(plans.flatMap(p => p.pref_codes || []))];
-    el.querySelector("#jp-now").innerHTML = `<b>${label}</b><span class="loc">${prefs.map(c => PREF_KO[+c - 1]).filter(Boolean).join(" · ") || "방문 지역 없음"}</span>`
-      + `<span class="jp-legend">${plans.map(p => `<a href="#/map/${p.id}"><i class="pdot" style="background:${planColor(p).mid}"></i>${esc(summaryLines(p)[0])}</a>`).join("")}</span>`;
+    Shell.setTitle(`지도: ${label}`);
     drawAll(el.querySelector("#jp-all"), plans);
     const box = el.querySelector("#jp-zoom");
     if (!prefs.length) { drawZoom(box, plans, null); return; }
@@ -392,6 +389,7 @@ window.Overview = (function () {
       const P = proj(MAIN, { x: 10, y: 10, w: W - 20, h: H - 20 });
       const ib = { x: W * 0.62, y: H * 0.74, w: W * 0.34, h: H * 0.22 };
       const PS = proj(SOUTH, ib);
+      box._P = P; box._PS = PS;   // 작은 지도가 보는 영역 테두리(markView)용
       let out = `<rect x="${ib.x}" y="${ib.y}" width="${ib.w}" height="${ib.h}" class="jp-inset" rx="6"/>`;
       // 테두리 굵기를 고르게: 면(채우기)을 먼저 모두 그리고, 경계선은 맨 위에 한 겹으로 그린다.
       // (도도부현마다 테두리를 따로 그리면 나중에 그린 이웃 면이 앞 테두리의 절반을 덮어 굵기가 들쭉날쭉해진다)
@@ -421,6 +419,7 @@ window.Overview = (function () {
     const soon = () => {
       const v = box._v, d = box._drawn, g = box.querySelector("g.vw");
       if (g && d) { const k = v.k / d.k; g.setAttribute("transform", `translate(${v.tx - d.tx * k},${v.ty - d.ty * k}) scale(${k})`); }
+      markView(box);
       clearTimeout(settle); settle = setTimeout(() => box._redraw && box._redraw(), 140);
     };
     const zoomAt = (px, py, f) => {
@@ -459,13 +458,30 @@ window.Overview = (function () {
     box.addEventListener("dblclick", e => { if (!e.target.closest("svg")) return; const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, 1.8); });
   }
 
+  // 큰 지도(#jp-all)에 작은 지도가 지금 보는 영역을 빨간 테두리로. 끌기 · 확대하는 동안에도 따라 움직인다
+  function markView(zbox) {
+    const all = zbox.parentElement && zbox.parentElement.querySelector("#jp-all"), svg = all && all.querySelector("svg");
+    if (!svg || !all._P || !zbox._P0 || !zbox._v) return;
+    const zs = zbox.querySelector("svg"); if (!zs) return;
+    const W = zs.viewBox.baseVal.width, H = zs.viewBox.baseVal.height, v = zbox._v;
+    const inv = (x, y) => zbox._P0.inv((x - v.tx) / v.k, (y - v.ty) / v.k);
+    const a = inv(0, 0), b = inv(W, H), P = (a.lat + b.lat) / 2 < 30 ? all._PS : all._P;   // 오키나와 쪽은 오른쪽 아래 작은 칸
+    let [x1, y1] = P(a.lon, a.lat), [x2, y2] = P(b.lon, b.lat);
+    const MIN = 6;   // 너무 작아지면 보이도록 최소 크기
+    if (x2 - x1 < MIN) { const c = (x1 + x2) / 2; x1 = c - MIN / 2; x2 = c + MIN / 2; }
+    if (y2 - y1 < MIN) { const c = (y1 + y2) / 2; y1 = c - MIN / 2; y2 = c + MIN / 2; }
+    let r = svg.querySelector("rect.jp-view");
+    if (!r) { r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("class", "jp-view"); svg.appendChild(r); }
+    r.setAttribute("x", x1.toFixed(1)); r.setAttribute("y", y1.toFixed(1)); r.setAttribute("width", (x2 - x1).toFixed(1)); r.setAttribute("height", (y2 - y1).toFixed(1));
+  }
+
   // plans: 플랜 하나(일정 · 이동 경로 · 지역 이름까지) 또는 묶음(방문 시정촌만 각 플랜 대표색으로)
   function drawZoom(box, plans, itin) {
     const W = box.clientWidth || 600, H = box.clientHeight || 600;
     plans = plans.filter(Boolean);
     const one = plans.length === 1 ? plans[0] : null;
     const prefCodes = [...new Set(plans.flatMap(q => q.pref_codes || []))];
-    if (!prefCodes.length) { box.innerHTML = `<div class="empty" style="margin:20px">방문 지역이 아직 없습니다</div>`; return; }
+    if (!prefCodes.length) { box.innerHTML = `<div class="empty" style="margin:20px">방문 지역이 아직 없습니다</div>`; box.parentElement?.querySelector("#jp-all rect.jp-view")?.remove(); return; }
     const p = { id: plans.map(q => q.id).join(","), code: one && one.code, pref_codes: prefCodes };   // 아래 코드가 쓰는 모양
     box.dataset.plan = p.id;
     const c = one ? planColor(one) : null;
@@ -489,7 +505,7 @@ window.Overview = (function () {
     const v = box._v, P0 = proj(bb, { x: 14, y: 30, w: W - 28, h: H - 44 });
     const P = (lon, lat) => { const [x, y] = P0(lon, lat); return [x * v.k + v.tx, y * v.k + v.ty]; };
     P.inv = (x, y) => P0.inv((x - v.tx) / v.k, (y - v.ty) / v.k);
-    box._drawn = { k: v.k, tx: v.tx, ty: v.ty };
+    box._drawn = { k: v.k, tx: v.tx, ty: v.ty }; box._P0 = P0;
     box._redraw = () => drawZoom(box, plans, itin);
     const detail = v.k >= ZOOM_DETAIL;   // 많이 확대하면 주요지방도까지
     let out = "", edges = "", muniEdges = "";
@@ -540,7 +556,7 @@ window.Overview = (function () {
     }
     box.innerHTML = `<div class="jp-title">${p.pref_codes.map(c2 => window.JAPAN_PREFS[c2]?.name).join(" · ")} · 방문 시정촌 ${visit.size}곳</div><svg class="jp-zsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="방문 지역 확대 지도 — 끌어서 옮기고 휠 · 두 손가락으로 확대"><g class="vw">${out}</g></svg>${note}
       <div class="jp-zctl"><button type="button" class="icon-btn" data-z="in" title="확대" aria-label="확대">+</button><button type="button" class="icon-btn" data-z="out" title="축소" aria-label="축소">−</button><button type="button" class="icon-btn" data-z="reset" title="처음 크기로" aria-label="처음 크기로" ${v.k === 1 && !v.tx && !v.ty ? "disabled" : ""}>⟲</button></div>`;
-    bindZoomPan(box);
+    bindZoomPan(box); markView(box);
     // 아직 못 받은 도로 칸이 있으면 받아서 한 번 더 그린다
     Promise.all([TripMap.loadTiles(vb, "main"), detail ? TripMap.loadTiles(vb, "detail") : false]).then(([a, b2]) => { if ((a || b2) && box.isConnected && box.dataset.plan === p.id) drawZoom(box, plans, itin); });
   }
