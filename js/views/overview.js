@@ -27,10 +27,48 @@ window.Overview = (function () {
         <div class="m">${fmtDate(p.start_date, true)} ~ ${fmtDate(p.end_date, true)} · ${nights(p)}박 ${nights(p) + 1}일 · ${p.pax}명${p.group_name ? " · " + esc(p.group_name) : ""}</div></span>
       <span class="dd"><b>${dday(p)}</b><span class="badge ${st[1]}">${st[0]}</span></span></a>`;
   }
-  function panelList(plans, curId) {
-    return `<div class="panel-sec">플랜 (출발일 역순)</div>` + (plans.length ? plans.map(p => `<a class="nav-item ${p.id === curId ? "on cur" : ""}" href="#/plans/${p.id}" ${p.id === curId ? 'aria-current="page"' : ""}>
+  /* ---------- 왼쪽 목록: 연도 › 월 › 플랜 트리 ----------
+   * 처음에는 모두 접고, 오늘에서 가장 가까운 플랜(여행 중이면 그 플랜)의 연도 · 월만 펼친다.
+   * 지금 보는 플랜(curId)의 연도 · 월도 펼친다. 사용자가 접고 편 상태는 이 창이 열려 있는 동안 기억한다. */
+  let treeOpen = null;                       // 펼친 묶음 키("2027", "2027-04") — 처음 그릴 때 채운다
+  document.addEventListener("toggle", e => {
+    const g = e.target; if (!(g instanceof HTMLDetailsElement) || !g.dataset.key || !treeOpen) return;
+    g.open ? treeOpen.add(g.dataset.key) : treeOpen.delete(g.dataset.key);
+  }, true);
+  function nearestPlan(plans) {
+    const t = today().getTime();
+    let best = null, bestD = Infinity;
+    plans.forEach(p => {
+      const s = parse(p.start_date).getTime(), e = parse(p.end_date).getTime();
+      const d = t < s ? s - t : t > e ? (t - e) + 0.5 : 0;   // 같은 거리면 다가오는 쪽
+      if (d < bestD) { bestD = d; best = p; }
+    });
+    return best;
+  }
+  function planTree(plans, curId, item) {
+    if (!plans.length) return `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`;
+    const keys = p => [p.start_date.slice(0, 4), p.start_date.slice(0, 7)];
+    if (!treeOpen) { const n = nearestPlan(plans); treeOpen = new Set(n ? keys(n) : []); }
+    const cur = plans.find(p => p.id === curId);
+    if (cur) keys(cur).forEach(k => treeOpen.add(k));
+    const tree = {};
+    plans.forEach(p => { const [y, m] = keys(p); ((tree[y] = tree[y] || {})[m] = tree[y][m] || []).push(p); });
+    const near = nearestPlan(plans)?.id;
+    return Object.keys(tree).sort().reverse().map(y => {
+      const months = tree[y], n = Object.values(months).reduce((a, l) => a + l.length, 0);
+      return `<details class="ptree-y" data-key="${y}" ${treeOpen.has(y) ? "open" : ""}><summary>${y}년<span class="cnt">${n}</span></summary>`
+        + Object.keys(months).sort().reverse().map(m => `<details class="ptree-m" data-key="${m}" ${treeOpen.has(m) ? "open" : ""}><summary>${+m.slice(5)}월<span class="cnt">${months[m].length}</span></summary>`
+          + months[m].sort((a, b) => b.start_date.localeCompare(a.start_date)).map(p => item(p, p.id === curId, p.id === near)).join("") + `</details>`).join("")
+        + `</details>`;
+    }).join("");
+  }
+  function navItem(p, on, near, href, body) {
+    return `<a class="nav-item ${on ? "on cur" : ""} ${near ? "near" : ""}" href="${href}" ${on ? 'aria-current="page"' : ""}>
       <span class="day-dot" style="width:12px;height:12px;background:${planColor(p).mid}"></span>
-      <span>${esc(p.title)}<small>${fmtDate(p.start_date)} · ${p.pax}명</small></span></a>`).join("") : `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`);
+      <span>${body}</span></a>`;
+  }
+  function panelList(plans, curId) {
+    return planTree(plans, curId, (p, on, near) => navItem(p, on, near, `#/plans/${p.id}`, `${esc(p.title)}<small>${fmtDate(p.start_date)} · ${p.pax}명</small>`));
   }
 
   /* ---------- 지도 보기용 3줄 요약: 대표자+테마 / 위치 / 날짜 ---------- */
@@ -48,17 +86,16 @@ window.Overview = (function () {
     + "기후 시즈오카 아이치 미에 시가 교토 오사카 효고 나라 와카야마 돗토리 시마네 오카야마 히로시마 야마구치 도쿠시마 가가와 에히메 고치 후쿠오카 사가 나가사키 구마모토 오이타 미야자키 가고시마 오키나와").split(" ");
   function summaryLines(p) {
     const who = (p.leader_name || "").trim();
-    const l1 = [who ? `${who}님` : "", (p.theme || "").trim()].filter(Boolean).join(" ") || p.group_name || p.title;
+    // 대표자 칸은 저장된 그대로(「순영님」 · 단체명) 보이고, 비었으면 단체명
+    const l1 = [who || (p.group_name || "").trim(), (p.theme || "").trim()].filter(Boolean).join(" ") || p.title;
     const l2 = (p.area_label || "").trim() || (p.pref_codes || []).map(c => PREF_KO[+c - 1] || window.JAPAN_PREFS?.[c]?.name).filter(Boolean).join(" · ") || "위치 미정";
     return [l1, l2, dateSpan(p)];
   }
   function mapPanelList(plans, curId) {
-    return `<div class="panel-sec">플랜 (출발일 역순)</div>` + (plans.length ? plans.map(p => {
+    return planTree(plans, curId, (p, on, near) => {
       const [l1, l2, l3] = summaryLines(p);
-      return `<a class="nav-item ${p.id === curId ? "on cur" : ""}" href="#/map/${p.id}" ${p.id === curId ? 'aria-current="page"' : ""}>
-      <span class="day-dot" style="width:12px;height:12px;background:${planColor(p).mid}"></span>
-      <span>${esc(l1)}<small>${esc(l2)}</small><small>${esc(l3)}</small></span></a>`;
-    }).join("") : `<div class="muted" style="padding:6px 10px;font-size:13px">플랜이 없습니다</div>`);
+      return navItem(p, on, near, `#/map/${p.id}`, `${esc(l1)}<small>${esc(l2)}</small><small>${esc(l3)}</small>`);
+    });
   }
 
   /* ---------- 플랜 목록 ---------- */
@@ -114,7 +151,7 @@ window.Overview = (function () {
   let calMonth = null;
   async function calendar(el, ctx) {
     const list = await Store.listPlans();
-    Shell.setPanel("달력", panelList(list.filter(p => p.end_date >= iso(today())).reverse()).replace("플랜 (출발일 역순)", "다가오는 플랜"));
+    Shell.setPanel("달력", panelList(list));
     if (!calMonth) {
       const next = list.filter(p => p.end_date >= iso(today())).sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
       const t = today();
@@ -181,7 +218,8 @@ window.Overview = (function () {
     const ox = box.x + (box.w - bw * sc) / 2, oy = box.y + (box.h - bh * sc) / 2;
     return (lon, lat) => [ox + (lon - bb.w) * k * sc, oy + (bb.n - lat) * sc];
   }
-  const ringPath = (r, P) => "M" + r.map(([x, y]) => P(x, y).map(v => v.toFixed(1)).join(",")).join("L") + "Z";
+  // 점 덜기는 map.js 의 공용 thinPath (화면 1.2px보다 가까운 점은 건너뜀)
+  const ringPath = (r, P, W, H) => TripMap.thinPath(r, P, true, W, H);   // W·H를 주면 화면 밖 고리는 뺀다
   function prefBox(codes) {
     let w = 999, e = -999, s = 999, n = -999;
     codes.forEach(c => (window.JAPAN_PREFS[c]?.rings || []).forEach(r => r.forEach(([x, y]) => { if (y < 30 && c !== "47") return; w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); })));
@@ -189,12 +227,13 @@ window.Overview = (function () {
     return { w: w - px, e: e + px, s: s - py, n: n + py };
   }
 
-  let jpIdx = 0;
+  let jpIdx = null;                          // 처음 열 때는 오늘에서 가장 가까운 플랜
   async function japan(el, ctx) {
     const list = await Store.listPlans();
     if (ctx.planId) { const i = list.findIndex(p => p.id === ctx.planId); if (i >= 0) jpIdx = i; }
+    if (jpIdx === null) jpIdx = Math.max(0, list.indexOf(nearestPlan(list)));
     if (jpIdx >= list.length) jpIdx = 0;
-    Shell.setPanel("지도", mapPanelList(list, list[jpIdx]?.id) + `<div class="panel-sec">보는 법</div><div class="muted" style="padding:0 10px;font-size:13px">좌우 버튼이나 왼쪽 목록으로 플랜을 고르면 방문 도도부현이 플랜 색으로 칠해지고, 오른쪽에 그 지역의 방문 시정촌이 보입니다.</div>`);
+    Shell.setPanel("지도", mapPanelList(list, list[jpIdx]?.id));
     el.innerHTML = `<div class="jp-head">
         <button class="btn" data-j="-1" ${list.length < 2 ? "disabled" : ""}>${icon("chevron-left", "ic-14")} 최근</button>
         <div class="now" id="jp-now"></div>
@@ -206,7 +245,12 @@ window.Overview = (function () {
       const p = list[jpIdx];
       const L = p && summaryLines(p);
       el.querySelector("#jp-now").innerHTML = p ? `<b>${esc(L[0])}</b><span class="loc">${esc(L[1])}</span><span>${esc(L[2])} · ${jpIdx + 1} / ${list.length}</span> <a href="#/plans/${p.id}" class="btn sm" style="margin-left:6px">열기</a>` : `<b>플랜 없음</b>`;
-      document.querySelectorAll(".panel .nav-item").forEach((a, i) => a.classList.toggle("on", i === jpIdx));
+      // 목록에서 지금 플랜 강조 — 접힌 묶음 안이면 펼쳐서 보이게
+      document.querySelectorAll(".panel .nav-item").forEach(a => {
+        const on = !!p && a.getAttribute("href") === `#/map/${p.id}`;
+        a.classList.toggle("on", on); a.classList.toggle("cur", on);
+        if (on) { a.closest(".ptree-m")?.setAttribute("open", ""); a.closest(".ptree-y")?.setAttribute("open", ""); a.scrollIntoView({ block: "nearest" }); }
+      });
       drawAll(el.querySelector("#jp-all"), p);
       let itin = null;
       if (p) { try { itin = (await Store.getPlan(p.id)).itinerary; } catch (err) { /* 목록만 */ } }
@@ -228,17 +272,29 @@ window.Overview = (function () {
 
   function drawAll(box, p) {
     const W = box.clientWidth || 600, H = box.clientHeight || 600;
-    const P = proj(MAIN, { x: 10, y: 10, w: W - 20, h: H - 20 });
-    const ib = { x: W * 0.62, y: H * 0.74, w: W * 0.34, h: H * 0.22 };
-    const PS = proj(SOUTH, ib);
     const on = new Set(p ? p.pref_codes : []), c = p ? planColor(p) : null;
-    let out = `<rect x="${ib.x}" y="${ib.y}" width="${ib.w}" height="${ib.h}" class="jp-inset" rx="6"/>`;
-    Object.entries(window.JAPAN_PREFS).forEach(([code, pf]) => {
-      const fill = on.has(code) ? `style="fill:${c.mid}"` : "";
-      const d = pf.rings.map(r => ringPath(r, r[0][1] < 30 ? PS : P)).join("");
-      out += `<path class="jp-pref ${on.has(code) ? "on" : ""}" ${fill} d="${d}"><title>${pf.name}</title></path>`;
+    // 바탕 지도(47개 도도부현 + 경계선)는 크기가 같으면 다시 만들지 않고, 플랜이 바뀌면 칠만 바꾼다
+    if (box.dataset.size !== `${W}x${H}` || !box.querySelector("svg")) {
+      const P = proj(MAIN, { x: 10, y: 10, w: W - 20, h: H - 20 });
+      const ib = { x: W * 0.62, y: H * 0.74, w: W * 0.34, h: H * 0.22 };
+      const PS = proj(SOUTH, ib);
+      let out = `<rect x="${ib.x}" y="${ib.y}" width="${ib.w}" height="${ib.h}" class="jp-inset" rx="6"/>`;
+      // 테두리 굵기를 고르게: 면(채우기)을 먼저 모두 그리고, 경계선은 맨 위에 한 겹으로 그린다.
+      // (도도부현마다 테두리를 따로 그리면 나중에 그린 이웃 면이 앞 테두리의 절반을 덮어 굵기가 들쭉날쭉해진다)
+      let edges = "";
+      Object.entries(window.JAPAN_PREFS).forEach(([code, pf]) => {
+        const d = pf.rings.map(r => ringPath(r, r[0][1] < 30 ? PS : P)).join("");
+        out += `<path class="jp-pref" data-code="${code}" d="${d}"><title>${pf.name}</title></path>`;
+        edges += d;
+      });
+      out += `<path class="jp-edge" d="${edges}"/>`;
+      box.innerHTML = `<div class="jp-title">일본 전체 · 도도부현</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="일본 도도부현 지도">${out}</svg>`;
+      box.dataset.size = `${W}x${H}`;
+    }
+    box.querySelectorAll(".jp-pref").forEach(el => {
+      const hit = on.has(el.dataset.code);
+      el.classList.toggle("on", hit); el.style.fill = hit ? c.mid : "";
     });
-    box.innerHTML = `<div class="jp-title">일본 전체 · 도도부현</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="일본 도도부현 지도">${out}</svg>`;
   }
 
   function drawZoom(box, p, itin) {
@@ -256,19 +312,25 @@ window.Overview = (function () {
       bb = { w: w - px, e: e + px, s: s - py, n: n + py };
     }
     const P = proj(bb, { x: 14, y: 30, w: W - 28, h: H - 44 });
-    let out = "";
-    p.pref_codes.forEach(code => { out += `<path class="jp-pref" d="${(window.JAPAN_PREFS[code]?.rings || []).map(r => ringPath(r, P)).join("")}"/>`; });
+    let out = "", edges = "";
+    // 면을 먼저, 경계선(도도부현 · 시정촌)은 한 겹으로 맨 위에 — drawAll 과 같은 까닭
+    // 방문하지 않는 이웃 도도부현도 화면에 걸치면 땅으로 그린다 — 안 그리면 그 위를 지나는 도로가 바다 위에 떠 보인다
+    Object.values(window.JAPAN_PREFS).forEach(pf => { const d = pf.rings.map(r => ringPath(r, P, W, H)).join(""); if (d) { out += `<path class="jp-pref" d="${d}"/>`; edges += d; } });
     let note = "";
     if (munis.length) {
       munis.forEach(([code, m]) => {
-        const on = visit.has(code);
-        out += `<path class="jp-muni ${on ? "on" : ""}" style="${on ? `fill:${c.fill}` : ""}" d="${m.rings.map(r => ringPath(r, P)).join("")}"><title>${m.name}${on ? " · 방문" : ""}</title></path>`;
+        const on = visit.has(code), d = m.rings.map(r => ringPath(r, P, W, H)).join("");
+        if (!d) return;
+        out += `<path class="jp-muni ${on ? "on" : ""}" style="${on ? `fill:${c.fill}` : ""}" d="${d}"><title>${m.name}${on ? " · 방문" : ""}</title></path>`;
+        edges += d;
       });
-    } else note = `<div class="muted" style="position:absolute;left:12px;bottom:10px;font-size:11px">시정촌 경계 자료를 아직 넣지 않아 방문 지역을 점으로 표시합니다</div>`;
+    }
+    out += `<path class="jp-edge" d="${edges}"/>`;
+    if (!munis.length) note = `<div class="muted" style="position:absolute;left:12px;bottom:10px;font-size:11px">시정촌 경계 자료를 아직 넣지 않아 방문 지역을 점으로 표시합니다</div>`;
     // 큰길과 이동 경로 (data/roads/<코드>.js가 있을 때) — 일자별 색
     const rd = itin && (window.TRIP_ROADS || {})[itin.roads || p.code];
     if (rd) {
-      out += TripMap.roadPaths(rd, P);
+      out += TripMap.roadPaths(rd, P, W, H);
       (itin.items || []).filter(it => it.kind === "move").forEach(it => {
         const seq = [it.from, it.via, it.to].filter(Boolean), r = rd.routes[seq.join(">")];
         const pts = r || seq.map(id => itin.places[id]).filter(Boolean).map(q => [q.lon, q.lat]);

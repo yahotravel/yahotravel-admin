@@ -51,6 +51,20 @@ svg.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-wid
 .nav-item:hover { background: var(--active); }
 .nav-item.on { background: var(--active); font-weight: 700; }
 .nav-item small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+/* 왼쪽 목록 트리: 연도 › 월 › 플랜 (overview.js planTree) */
+.ptree-y > summary, .ptree-m > summary {
+  display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: var(--r-md); cursor: pointer;
+  list-style: none; user-select: none; color: var(--fg);
+}
+.ptree-y > summary::-webkit-details-marker, .ptree-m > summary::-webkit-details-marker { display: none; }
+.ptree-y > summary::before, .ptree-m > summary::before { content: "▸"; color: var(--muted); font-size: 11px; width: 10px; transition: transform var(--t-base) ease; }
+.ptree-y[open] > summary::before, .ptree-m[open] > summary::before { transform: rotate(90deg); }
+.ptree-y > summary:hover, .ptree-m > summary:hover { background: var(--active); }
+.ptree-y > summary { font-weight: 700; font-size: 14px; margin-top: 4px; }
+.ptree-m > summary { font-size: 13px; padding-left: 22px; }
+.ptree-m .nav-item { padding-left: 34px; }
+.ptree-y .cnt, .ptree-m .cnt { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 400; }
+.nav-item.near:not(.on) { box-shadow: inset 3px 0 0 var(--muted); }
 
 .main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; position: relative; z-index: 0; }
 .header {
@@ -204,8 +218,14 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .map-card.full { position: fixed; inset: 0; z-index: 700; border-radius: 0; }
 .main:has(.map-card.full) { z-index: 800; }
 .map-card.full .map-body { height: 100vh; }
-.map-land { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
-.map-sea { fill: var(--sunken); }
+.map-land { fill: var(--surface); stroke: none; }
+.map-land-edge { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-linejoin: round; pointer-events: none; }
+/* 바다(물)는 옅은 하늘색 — 일정 지도(map.js) · 지도 보기(overview.js) 공통 */
+:root { --sea: #dcedf8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sea: #16232d; } }
+:root[data-theme="dark"], :root[data-skin="dark"], :root[data-skin="navy"] { --sea: #16232d; }
+:root[data-skin="light"], :root[data-skin="gray"] { --sea: #dcedf8; }
+.map-sea { fill: var(--sea); }
 .map-road { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .map-road.p { stroke: var(--line); stroke-width: .7; opacity: .8; }
 .map-road.t { stroke: var(--muted); stroke-width: 1; opacity: .45; }
@@ -292,12 +312,13 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .jp-head .now span.loc { display: block; }
 .jp-wrap { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; }
 @media (max-width: 1100px) { .jp-wrap { grid-template-columns: 1fr; } }
-.jp-map { position: relative; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; height: min(72vh, 640px); }
+.jp-map { position: relative; background: var(--sea); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; height: min(72vh, 640px); }
 @media (max-width: 1100px) { .jp-map { height: 420px; } }
 .jp-map svg { width: 100%; height: 100%; display: block; }
-.jp-pref { fill: var(--surface); stroke: var(--line); stroke-width: .8; }
-.jp-pref.on { stroke: var(--fg); stroke-width: 1.2; }
-.jp-muni { stroke: var(--surface); stroke-width: .5; fill: var(--bg); }
+/* 면은 테두리 없이, 경계선은 .jp-edge 한 겹으로 같은 굵기 · 같은 색 (overview.js drawAll · drawZoom) */
+.jp-pref { fill: var(--surface); stroke: none; }
+.jp-muni { fill: var(--surface); stroke: none; }
+.jp-edge { fill: none; stroke: var(--muted); stroke-width: .7; stroke-linejoin: round; opacity: .55; pointer-events: none; }
 .jp-inset { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
 .jp-title { position: absolute; left: 12px; top: 10px; font-size: 12px; font-weight: 700; color: var(--muted); }
 
@@ -407,8 +428,6 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
   body { background: #fff; }
 }
 @media (max-width: 560px) { .subnav a { padding: 6px 11px; font-size: 13px; } .subnav { gap: 4px; } }
-.jp-muni { stroke: var(--line); stroke-width: .6; fill: var(--surface); }
-.jp-muni.on { stroke: var(--fg); stroke-width: 1; }
 .jp-map svg { overflow: hidden; }
 
 /* 플랜 탭: 긴급은 빨간 글씨 */

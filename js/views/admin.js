@@ -81,7 +81,7 @@ window.AdminView = (function () {
       <div class="card"><form class="form" id="pf">
         <label class="full">상품명<input class="inp" name="title" value="${esc(plan.title)}" maxlength="120"></label>
         <label>단체명<input class="inp" name="group_name" value="${esc(plan.group_name || "")}"></label>
-        ${Store.hasSummaryCols ? `<label>대표자 (「님」 빼고)<input class="inp" name="leader_name" value="${esc(plan.leader_name || "")}" maxlength="50" placeholder="예: 순영"></label>
+        ${Store.hasSummaryCols ? `<label>대표자 (보이는 그대로)<input class="inp" name="leader_name" value="${esc(plan.leader_name || "")}" maxlength="50" placeholder="예: 순영님 · 애광원 1팀 (비우면 단체명)"></label>
         <label>테마<input class="inp" name="theme" value="${esc(plan.theme || "")}" maxlength="120" placeholder="예: 가족여행 · 온천여행 · 사물놀이 공연"></label>
         <label class="full">위치<input class="inp" name="area_label" value="${esc(plan.area_label || "")}" maxlength="120" placeholder="예: 오사카 · 교토 · USJ (비우면 방문 도도부현 이름)"></label>` : ""}
         <label>인원<input class="inp" type="number" name="pax" value="${plan.pax}" min="0"></label>
@@ -100,7 +100,7 @@ window.AdminView = (function () {
       const f = Object.fromEntries(new FormData(e.target));
       const arr = s => s.split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
       try {
-        const summary = Store.hasSummaryCols ? { leader_name: (f.leader_name || "").trim().replace(/\s*님$/, "") || null, theme: (f.theme || "").trim() || null, area_label: (f.area_label || "").trim() || null } : {};
+        const summary = Store.hasSummaryCols ? { leader_name: (f.leader_name || "").trim() || null, theme: (f.theme || "").trim() || null, area_label: (f.area_label || "").trim() || null } : {};
         Object.assign(plan, await Store.savePlan(plan.id, { title: f.title, group_name: f.group_name || null, ...summary, pax: +f.pax, status: f.status, color: +f.color, pref_codes: arr(f.pref_codes), muni_codes: arr(f.muni_codes) }));
         Shell.toast("저장했습니다"); App.refresh();
       } catch (err) { Shell.toast(err.message); }
