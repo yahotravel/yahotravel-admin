@@ -561,5 +561,5 @@ window.Overview = (function () {
     Promise.all([TripMap.loadTiles(vb, "main"), detail ? TripMap.loadTiles(vb, "detail") : false]).then(([a, b2]) => { if ((a || b2) && box.isConnected && box.dataset.plan === p.id) drawZoom(box, plans, itin); });
   }
 
-  return { plans, calendar, japan, panelList, PREF_KO, proj, MAIN, SOUTH, allPrefRings };
+  return { plans, calendar, japan, panelList, PREF_KO, proj, MAIN, SOUTH, allPrefRings, holMark };   // PREF_KO 뒤는 행사 화면(events.js)이 같이 쓴다 (지도 · 휴일 칸 글자)
 })();

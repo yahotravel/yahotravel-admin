@@ -606,3 +606,99 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .call-find .ic-wrap { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--sunken); color: var(--fg); flex: none; }
 .call-find small { color: var(--muted); font-size: 12px; }
 .call-find b { font-size: 14px; }
+
+/* ---------- 행사 (js/views/events.js) — 지도 칠 · 1년 보기 칸 · 목록. 짙기 l1~l5 = 행사 수(로그 눈금) ---------- */
+.ev-wrap { align-items: start; }
+.ev-map { --ev: #E8590C; }
+.ev-pref { cursor: pointer; transition: fill .15s; }
+.ev-pref:hover { filter: brightness(.94); }
+.ev-pref.l1, .ev-sw.l1, .ev-c.l1 { fill: color-mix(in srgb, #E8590C 18%, var(--surface)); background: color-mix(in srgb, #E8590C 18%, var(--surface)); }
+.ev-pref.l2, .ev-sw.l2, .ev-c.l2 { fill: color-mix(in srgb, #E8590C 36%, var(--surface)); background: color-mix(in srgb, #E8590C 36%, var(--surface)); }
+.ev-pref.l3, .ev-sw.l3, .ev-c.l3 { fill: color-mix(in srgb, #E8590C 55%, var(--surface)); background: color-mix(in srgb, #E8590C 55%, var(--surface)); }
+.ev-pref.l4, .ev-sw.l4, .ev-c.l4 { fill: color-mix(in srgb, #E8590C 75%, var(--surface)); background: color-mix(in srgb, #E8590C 75%, var(--surface)); }
+.ev-pref.l5, .ev-sw.l5, .ev-c.l5 { fill: #C2410C; background: #C2410C; }
+.ev-pref.sel { stroke: var(--fg); stroke-width: 2; }
+.ev-sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin: 0 1px; background: var(--sunken); outline: 1px solid color-mix(in srgb, var(--fg) 8%, transparent); outline-offset: -1px; }
+.ev-sw.big { background: var(--sunken); box-shadow: inset 0 0 0 2px #7C2D12; }
+.ev-legend { position: absolute; left: 12px; bottom: 10px; display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--surface) 85%, transparent); padding: 4px 8px; border-radius: 6px; }
+.ev-key { font-size: 11px; color: var(--muted); gap: 3px; }
+.ev-c[data-day] { cursor: pointer; }
+.ev-c[data-day]:hover { outline: 2px solid var(--fg); outline-offset: 0; }
+.ev-c.big { box-shadow: inset 0 0 0 2px #7C2D12; }
+.ev-m { color: var(--muted); text-decoration: none; }
+.ev-m:hover, .ev-m.on { color: var(--fg); text-decoration: underline; font-weight: 700; }
+.ev-list { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 12px 14px; max-height: min(72vh, 640px); overflow: auto; }
+@media (max-width: 1100px) { .ev-list { max-height: 420px; } }
+.ev-list-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.ev-list-head .btn { margin-left: auto; }
+.ev-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ev-items li { display: grid; grid-template-columns: 78px 1fr; gap: 8px; font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ev-items li:last-child { border-bottom: 0; }
+.ev-items li.major { font-weight: 700; }
+.ev-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ev-what small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
+.ev-major { background: #FFE8D9; color: #9A3412; }
+.ev-years { margin-top: 14px; }
+.ev-src { font-size: 12px; margin-top: 10px; }
+.panel-body .ev-sw { margin-right: 6px; }
+/* 행사 머리줄 한 줄: [연월] [국기 토글] [거르기] — 머리줄 가운데(.tabs 자리)에 들어간다 */
+.ev-bar { height: var(--header-h); display: flex; align-items: center; gap: 6px; }
+.ev-bar .ev-ym { border: 0; background: none; font: inherit; font-weight: 800; font-size: 17px; letter-spacing: 1px; font-variant-numeric: tabular-nums; color: var(--fg); cursor: pointer; padding: 4px 8px; border-radius: var(--r-md); }
+.ev-bar .ev-ym:hover, .ev-flag:hover { background: var(--active); }
+.ev-flag { border: 0; background: none; padding: 4px; border-radius: var(--r-md); cursor: pointer; display: grid; place-items: center; }
+.ev-flag-svg { width: 30px; height: 20px; display: block; border-radius: 2px; }
+.ev-fbtn { position: relative; }
+.ev-fbtn .ic { width: 18px; height: 18px; }
+.ev-fdot { display: none; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #E8590C; }
+.ev-fbtn.on .ev-fdot { display: block; }
+.ev-fbtn.on { background: transparent; color: #C2410C; }
+/* 머리줄 아래로 펼치는 보드 (달 고르기 · 거르기) */
+.ev-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: min(340px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); padding: 12px; }
+.ev-pop[hidden] { display: none; }
+.ev-pop-head { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.ev-pop-head b { flex: 1; text-align: center; font-size: 15px; }
+.ev-pick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ev-pick-m { width: 100%; min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 0; font: inherit; font-size: 13px; color: var(--fg); cursor: pointer; display: grid; gap: 1px; }
+.ev-pick-m small, .ev-chip small { font-size: 10px; color: var(--muted); }
+.ev-pick-m:hover, .ev-chip:hover { background: var(--sunken); }
+.ev-pick-m.now { border-color: var(--alert); }
+.ev-pick-m.on, .ev-chip.on { background: var(--fg); color: var(--surface); border-color: var(--fg); }
+.ev-pick-m.on small, .ev-chip.on small { color: inherit; opacity: .8; }
+.ev-pick-today { width: 100%; margin-top: 10px; justify-content: center; }
+.ev-fsec { display: grid; gap: 6px; margin-bottom: 10px; }
+.ev-fsec > span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.ev-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ev-chip { display: inline-flex; align-items: baseline; gap: 5px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; color: var(--fg); cursor: pointer; }
+.ev-fnote { font-size: 11px; margin: 4px 0 0; }
+/* 행사 머리줄: 왼쪽 「행사」 자리에 ‹ 연월 › · 국기, 오른쪽 맨 앞에 거르기 */
+.header.ev-mode .title { display: none; }
+.header .left .ev-bar { height: auto; gap: 2px; margin-left: 2px; }
+.ev-pop.ev-pop-l { left: 44px; transform: none; }
+.ev-pop.ev-pop-r { left: auto; right: 8px; transform: none; }
+/* 행사 링크: 제목 옆 아이콘(하나면 바로 링크, 여럿이면 서랍) */
+.ev-lk { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 1px 4px; border: 0; border-radius: 6px; background: none; color: var(--accent, #2F7BE5); cursor: pointer; font: inherit; font-size: 11px; vertical-align: -2px; text-decoration: none; }
+.ev-lk:hover, li.open > .ev-what > .ev-lk:not(.ev-sr) { background: var(--sunken); }
+.ev-lk small { display: inline; font-size: 10px; color: inherit; font-weight: 700; }
+.ev-drawer { display: none; list-style: none; margin: 6px 0 2px; padding: 6px 8px; border-radius: 8px; background: var(--sunken); font-weight: 400; }
+li.open .ev-drawer.ev-ld, li.sopen .ev-drawer.ev-sd { display: grid; gap: 4px; }
+li.sopen > .ev-what > .ev-sr { background: var(--sunken); }
+.ev-lk.ev-sr { color: #7C3AED; }
+.ev-from { margin-left: 2px; padding: 0 4px; border-radius: 4px; background: #FEF3C7; color: #92400E; font-size: 10px; font-weight: 700; }
+.ev-sd li.now { color: var(--muted); }
+.ev-sd li.now em { font-style: normal; font-size: 11px; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: var(--line); }
+.ev-sd .ev-lt { color: #7C3AED; font-variant-numeric: tabular-nums; min-width: 72px; }
+.ev-items > li.ev-flash { animation: ev-flash 1.8s ease-out; }
+@keyframes ev-flash { 0%, 40% { background: #FEF3C7; } 100% { background: transparent; } }
+.ev-drawer li { display: flex; gap: 6px; font-size: 12px; padding: 0; border: 0; }
+.ev-lt { flex: none; font-weight: 700; }
+.ev-lt.t0 { color: #1D5FC0; }
+.ev-lt.t1 { color: #9A3412; }
+.ev-lt.t2 { color: #15803D; }
+/* 행사 1년 보기: 일본 공휴일 = 달력 보기와 같은 칸 글자 + 파란 테두리 (행사 색은 그대로) */
+.ev-c.jph { outline: 1.5px solid #2F7BE5; outline-offset: -1.5px; }
+.ev-c.jph .mk { color: #1D5FC0; letter-spacing: -.5px; }
+.ev-c.jph.l4 .mk, .ev-c.jph.l5 .mk { color: #fff; }
+.ev-key .ev-sw.jph { outline: 1.5px solid #2F7BE5; outline-offset: -1.5px; background: var(--sunken); }
+/* 행사 1년 보기 · 좁은 화면: 반년씩 두 줄, 요일 글자 없음, 월은 숫자만 */
+.yg.ev-narrow .yg-grid + .yg-grid { margin-top: 10px; }
+.yg.ev-narrow .yg-m { font-size: 11px; }

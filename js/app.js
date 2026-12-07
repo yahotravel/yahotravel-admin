@@ -36,7 +36,7 @@ window.App = (function () {
   }
 
   async function start() {
-    Shell.mount({ rail: [{ id: "plans", icon: "list", label: "플랜" }, { id: "calendar", icon: "calendar", label: "달력" }, { id: "map", icon: "map", label: "지도" }],
+    Shell.mount({ rail: [{ id: "plans", icon: "list", label: "플랜" }, { id: "calendar", icon: "calendar", label: "달력" }, { id: "map", icon: "map", label: "지도" }, { id: "events", icon: "flag", label: "행사" }],
       railFoot, settingsExtra,
       onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); pop.classList.remove("open"); Shell.refreshRailFoot(); route(); }) });
     document.addEventListener("click", async e => {
@@ -70,6 +70,7 @@ window.App = (function () {
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
       if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, { planId: parts[1] }); }
       if (top === "map") { Shell.setTitle("지도"); return await Overview.japan(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
+      if (top === "events") { Shell.setTitle("행사"); dispose = await EventsView.render(el, { ym: parts[1] }); return; }   // dispose: 머리줄 아래 보드 치우기
       location.hash = "#/plans";
     } catch (e) {
       el.innerHTML = `<div class="note-box warn">화면을 열지 못했습니다: ${esc(e.message || e)}</div>`;
