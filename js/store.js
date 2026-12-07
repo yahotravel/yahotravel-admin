@@ -129,6 +129,7 @@ window.Store = (function () {
       if (!r || (r.error && r.error.code === "42703")) { hasSummaryCols = false; r = await c.from("plans").select(LIST_COLS); }
       rows = check(r);
     }
+    Shell.setPlanOrder(rows);   // 대표색은 출발일 순서로 정해진다
     return rows.slice().sort((a, b) => b.start_date.localeCompare(a.start_date));
   }
   async function getPlan(id) {

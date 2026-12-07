@@ -107,6 +107,23 @@
   --sp4-fill: var(--sp4-l); --sp4-ink: var(--sp4-d); --sp4-mid: var(--sp4-m);
   --sp5-fill: var(--sp5-l); --sp5-ink: var(--sp5-d); --sp5-mid: var(--sp5-m);
 }
+:root {
+  /* 플랜 대표색 7가지 (출발일 순으로 1 → 5 → 2 → 6 → 3 → 7 → 4 → 1 … 돌려 쓴다, Shell.planColor) */
+  --pc1-m: #CDBB18; --pc1-l: color-mix(in srgb, #CDBB18 38%, #fff); --pc1-d: color-mix(in srgb, #CDBB18 42%, #000);
+  --pc2-m: #54D485; --pc2-l: color-mix(in srgb, #54D485 38%, #fff); --pc2-d: color-mix(in srgb, #54D485 42%, #000);
+  --pc3-m: #00D7EB; --pc3-l: color-mix(in srgb, #00D7EB 38%, #fff); --pc3-d: color-mix(in srgb, #00D7EB 42%, #000);
+  --pc4-m: #70BAFF; --pc4-l: color-mix(in srgb, #70BAFF 38%, #fff); --pc4-d: color-mix(in srgb, #70BAFF 42%, #000);
+  --pc5-m: #D499FF; --pc5-l: color-mix(in srgb, #D499FF 38%, #fff); --pc5-d: color-mix(in srgb, #D499FF 42%, #000);
+  --pc6-m: #FF8AB5; --pc6-l: color-mix(in srgb, #FF8AB5 38%, #fff); --pc6-d: color-mix(in srgb, #FF8AB5 42%, #000);
+  --pc7-m: #FF974D; --pc7-l: color-mix(in srgb, #FF974D 38%, #fff); --pc7-d: color-mix(in srgb, #FF974D 42%, #000);
+  --pc1-fill: var(--pc1-l); --pc1-ink: var(--pc1-d); --pc1-mid: var(--pc1-m);
+  --pc2-fill: var(--pc2-l); --pc2-ink: var(--pc2-d); --pc2-mid: var(--pc2-m);
+  --pc3-fill: var(--pc3-l); --pc3-ink: var(--pc3-d); --pc3-mid: var(--pc3-m);
+  --pc4-fill: var(--pc4-l); --pc4-ink: var(--pc4-d); --pc4-mid: var(--pc4-m);
+  --pc5-fill: var(--pc5-l); --pc5-ink: var(--pc5-d); --pc5-mid: var(--pc5-m);
+  --pc6-fill: var(--pc6-l); --pc6-ink: var(--pc6-d); --pc6-mid: var(--pc6-m);
+  --pc7-fill: var(--pc7-l); --pc7-ink: var(--pc7-d); --pc7-mid: var(--pc7-m);
+}
 /* ---------- 역할: 어두운 테마 (면과 글자를 바꾼다) ---------- */
 :root[data-skin="dark"],
 :root[data-skin="navy"] {
@@ -115,4 +132,14 @@
   --sp3-fill: var(--sp3-d); --sp3-ink: var(--sp3-l);
   --sp4-fill: var(--sp4-d); --sp4-ink: var(--sp4-l);
   --sp5-fill: var(--sp5-d); --sp5-ink: var(--sp5-l);
+}
+:root[data-skin="dark"],
+:root[data-skin="navy"] {
+  --pc1-fill: var(--pc1-d); --pc1-ink: var(--pc1-l);
+  --pc2-fill: var(--pc2-d); --pc2-ink: var(--pc2-l);
+  --pc3-fill: var(--pc3-d); --pc3-ink: var(--pc3-l);
+  --pc4-fill: var(--pc4-d); --pc4-ink: var(--pc4-l);
+  --pc5-fill: var(--pc5-d); --pc5-ink: var(--pc5-l);
+  --pc6-fill: var(--pc6-d); --pc6-ink: var(--pc6-l);
+  --pc7-fill: var(--pc7-d); --pc7-ink: var(--pc7-l);
 }

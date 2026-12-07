@@ -65,6 +65,19 @@ svg.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-wid
 .ptree-m .nav-item { padding-left: 34px; }
 .ptree-y .cnt, .ptree-m .cnt { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 400; }
 .nav-item.near:not(.on) { box-shadow: inset 3px 0 0 var(--muted); }
+/* 플랜 3줄: 줄마다 한 줄, 넘치면 「…」 */
+.plan-nav .ptxt { flex: 1; min-width: 0; }
+.plan-nav .ptxt > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 제목줄: 플랜 대표색 밑줄 + 맨 오른쪽 ● */
+.plan-nav .ptxt > .l1 { display: flex; align-items: center; gap: 6px; }
+.plan-nav .l1 .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.pdot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.plan-nav .l1 .pdot { margin-left: auto; }
+/* 지도 보기: 고른 연도 · 월 줄 */
+.ptree-y > summary.on, .ptree-m > summary.on { background: var(--active); box-shadow: inset 0 0 0 2px var(--fg); }
+.jp-head .now .jp-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 4px; }
+.jp-head .now .jp-legend a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; font-size: 13px; }
 
 .main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; position: relative; z-index: 0; }
 .header {
@@ -275,6 +288,8 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .plan-row { display: grid; grid-template-columns: 6px 1fr auto; gap: 14px; align-items: center; padding: 14px 16px; text-decoration: none; color: inherit; }
 .plan-row:hover { background: var(--active); }
 .plan-row .bar6 { width: 6px; align-self: stretch; border-radius: 3px; }
+.plan-row .pr-txt { min-width: 0; }
+.plan-row .t, .plan-row .m { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-row .t { font-weight: 700; font-size: 16px; }
 .plan-row .m { font-size: 13px; color: var(--muted); }
 .plan-row .dd { text-align: right; font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -302,6 +317,26 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .cal-bar.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .cal-bar.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .cal-bar:hover { outline: 2px solid var(--fg); }
+/* 1년 한눈에 (GitHub 작업 표시 방식) */
+.yg { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 12px 14px; }
+.yg-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.yg-head b { font-size: 15px; }
+.yg-head span { font-size: 13px; }
+.yg-scroll { overflow: hidden; }
+.yg-grid { display: grid; grid-template-rows: 16px repeat(7, auto); gap: 2px; }
+.yg-c { display: block; aspect-ratio: 1; min-width: 0; border-radius: 2px; background: var(--sunken); outline: 1px solid color-mix(in srgb, var(--fg) 6%, transparent); outline-offset: -1px; }
+.yg-c.out { background: transparent; outline: 0; }
+a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
+.yg-c.cur:not(a) { background: color-mix(in srgb, var(--fg) 12%, var(--sunken)); }
+.yg-c.multi { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 45%, transparent); }
+.yg-c.today { outline: 2px solid var(--alert); outline-offset: 0; }
+.yg-m { grid-row: 1; justify-self: start; border: 0; background: none; padding: 0 2px; font: inherit; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.yg-m.on { color: var(--fg); font-weight: 800; }
+.yg-m:hover { color: var(--fg); text-decoration: underline; }
+.yg-d { grid-column: 1; font-size: 10px; color: var(--muted); align-self: center; }
+.yg-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
+.yg-legend a { display: inline-flex; align-items: center; gap: 5px; color: inherit; text-decoration: none; font-size: 13px; }
+.yg-legend a:hover { text-decoration: underline; }
 @media (max-width: 560px) { .cal-week .cells div { min-height: 72px; padding: 2px 4px; } .cal-bar { font-size: 11px; height: 18px; padding: 1px 4px; } }
 
 /* 일본 지도 */
@@ -319,6 +354,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .jp-pref { fill: var(--surface); stroke: none; }
 .jp-muni { fill: var(--surface); stroke: none; }
 .jp-edge { fill: none; stroke: var(--muted); stroke-width: .7; stroke-linejoin: round; opacity: .55; pointer-events: none; }
+.jp-edge.muni { stroke-width: .4; opacity: .18; }   /* 시정촌 경계 — 보일 듯 말 듯 */
 .jp-inset { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
 .jp-title { position: absolute; left: 12px; top: 10px; font-size: 12px; font-weight: 700; color: var(--muted); }
 

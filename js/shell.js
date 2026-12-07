@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v23";
+window.SiteVersion = "20261209v28";
 
 window.Shell = (function () {
   const ICONS = {
@@ -282,8 +282,21 @@ window.Shell = (function () {
   const fmtDate = (iso, withDow) => { if (!iso) return "—"; const d = new Date(iso + "T00:00:00"); const s = `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; return withDow ? s + "(" + "일월화수목금토"[d.getDay()] + ")" : s; };
   const nights = p => Math.round((Date.parse(p.end_date) - Date.parse(p.start_date)) / 86400000);
   const STATUS = { draft: ["작성 중", ""], confirmed: ["확정", "p3"], done: ["종료", ""], cancelled: ["취소", "p5"] };
-  function planColor(p) { const c = p.color || 1; return { p: c, fill: `var(--sp${c}-fill)`, ink: `var(--sp${c}-ink)`, mid: `var(--sp${c}-mid)` }; }
+  // 플랜 대표색: 7가지(--pc1~7)를 출발일 순서대로 4칸씩 건너 돌려 쓴다 → 1 → 5 → 2 → 6 → 3 → 7 → 4 → 1 …
+  // 바로 앞뒤 플랜끼리 색이 확 달라진다. 순서는 플랜 목록을 읽을 때(Store.listPlans) setPlanOrder로 정한다
+  const PLAN_COLOR_N = 7, PLAN_COLOR_STEP = 4;
+  let planOrder = new Map();
+  function setPlanOrder(plans) {
+    const sorted = plans.slice().sort((a, b) => a.start_date.localeCompare(b.start_date) || String(a.id).localeCompare(String(b.id)));
+    planOrder = new Map(sorted.map((p, i) => [p.id, i]));
+  }
+  function planColor(p) {
+    const i = planOrder.get(p.id);
+    // 목록 없이 플랜 하나만 보는 화면(고객 · 공유)은 예전 색 번호로
+    const c = i === undefined ? ((p.color || 1) - 1) % PLAN_COLOR_N + 1 : (i * PLAN_COLOR_STEP) % PLAN_COLOR_N + 1;
+    return { p: c, fill: `var(--pc${c}-fill)`, ink: `var(--pc${c}-ink)`, mid: `var(--pc${c}-mid)` };
+  }
 
   return { mount, setRail, setTitle, setPanel, panelBody, view, setTabs, refreshRailFoot, icon, toast, modal, closeModal, copyText,
-    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, isNarrow, readSettings, placeName, ck, telSearch };
+    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, esc, mapsLink, telHref, dirLink, fmtDate, nights, STATUS, planColor, setPlanOrder, isNarrow, readSettings, placeName, ck, telSearch };
 })();
