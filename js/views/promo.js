@@ -24,12 +24,8 @@ window.PromoView = (function () {
 
   function loadPdfJs() {
     if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-    return new Promise((res, rej) => {
-      const s = document.createElement("script");
-      s.src = "https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js";
-      s.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = "https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js"; res(pdfjsLib); };
-      s.onerror = rej; document.head.appendChild(s);
-    });
+    const C = window.APP_CONFIG;   // 주소(판 번호 포함)는 js/config.js 한 곳 — 미리 받기(offline.js)도 같은 값을 쓴다
+    return Shell.loadScript(C.pdfJs).then(() => { pdfjsLib.GlobalWorkerOptions.workerSrc = C.pdfWorker; return pdfjsLib; });
   }
   // PDF 쪽을 그림(PNG blob)으로. stop() 이 참이면(화면을 떠났다) 남은 쪽은 그리지 않는다
   async function pdfPages(url, stop) {
@@ -73,7 +69,7 @@ window.PromoView = (function () {
     // 내려받기 단추는 그림을 다 그리기 전에도 눌리게 먼저 건다
     el.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => openFile(list[+b.dataset.dl], true));
     // 그림 그리기는 뒤에서 차례로. 그리는 사이 다른 화면으로 가면(gone) 멈춘다 —
-    //   상자는 미리 잡아 둔다: el(#view)은 다음 화면이 그대로 써서, 나중에 찾으면 없는 상자(null)를 건드려 오류가 난다
+    //   상자는 미리 잡아 둔다 — 화면을 떠난 뒤 늦게 끝난 그리기가 없는 상자(null)를 찾아 건드리지 않게
     const boxes = list.map((_, i) => el.querySelector("#pp-" + i));
     const urls = []; let gone = false;
     (async () => {
@@ -117,7 +113,7 @@ window.PromoView = (function () {
           <span><b>${esc(d.title)}</b> <span class="badge">${esc(d.kind || "서류")}</span>
             <small style="display:block">${esc([d.issued_on, d.note].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>`
         : `<p class="muted" style="font-size:14px">아직 올라온 서류가 없습니다.</p>`}
-      <p class="muted" style="font-size:13px">세금계산서 · 현금영수증 · 여행 확인서 등 다른 서류가 필요하시면 야호트래블(055-736-6068)로 말씀해 주세요. 발행해서 이곳에 올려 드립니다.</p></section>`;
+      <p class="muted" style="font-size:13px">세금계산서 · 현금영수증 · 여행 확인서 등 다른 서류가 필요하시면 야호트래블(${esc(window.APP_CONFIG.tel)})로 말씀해 주세요. 발행해서 이곳에 올려 드립니다.</p></section>`;
   }
   function wireProofs(el, plan) {
     const list = (plan.itinerary.proofs || []).filter(x => x && x.title);

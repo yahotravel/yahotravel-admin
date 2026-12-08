@@ -11,13 +11,15 @@
  *   볼 수 있는 플랜: 관리자 · 내부직원 = 전체 / TC = 배정된 플랜 / 고객 = 본인이 참가한 플랜 (DB 권한이 판단)
  *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 관리자 빼고 전부 / 고객 = 지금 · 고객 · 홍보 · 긴급 (tabsFor)
  *   화면이 치우기 함수를 돌려주면 keep() 이 맡았다가 다음 화면으로 갈 때 부른다(타이머 · 리스너 · 임시 주소 정리).
+ *   화면마다 그릴 상자(el)를 새로 만들어 넘긴다(Shell.freshView) — 화면은 기다린 뒤 el.isConnected 로 아직 자기 차례인지 확인한다.
+ *   플랜 자료는 전역에 두지 않고 화면 함수에 plan 을 넘긴다(일정은 plan.itinerary).
  */
 window.App = (function () {
   const { esc, icon } = Shell;
   const TABS = { admin: "관리자", now: "지금", people: "고객정보", schedule: "일정", customer: "고객", promo: "홍보", sos: "긴급" };
   const GOOGLE_G = '<svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true" style="background:#fff;border-radius:50%;padding:1px"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
   const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)", customer: "고객" };
-  let planCache = {}, dispose = null, seq = 0, backHash = "#/plans";   // backHash: 설정 페이지의 「돌아가기」 = 들어오기 전 화면
+  let planCache = new Map(), dispose = null, seq = 0, backHash = "#/plans";   // planCache: 주소의 id → 플랜 (Map — 주소에 무엇이 와도 그 이름으로만 찾는다) · backHash: 설정 페이지의 「돌아가기」 = 들어오기 전 화면
 
   function tabsFor(role) {
     if (["admin", "staff"].includes(role)) return ["admin", "now", "people", "schedule", "customer", "promo", "sos"];
@@ -30,7 +32,8 @@ window.App = (function () {
   function railFoot() {
     const s = Store.state();
     if (!s.mode) return `<a class="rail-btn" href="#/login" title="로그인" aria-label="로그인">${icon("log-in")}</a>`;
-    return `<div class="who" title="${esc(s.name || "")} · ${ROLE_LABEL[s.role] || ""}">${esc((s.name || "").slice(0, 6))}<br>${s.mode === "demo" ? "데모" : esc(ROLE_LABEL[s.role] || s.role || "")}</div>
+    const roleName = Shell.pick(ROLE_LABEL, s.role, "");   // 표에 있는 역할 이름만 — 모르는 역할은 저장된 글자를 그대로(이스케이프해서)
+    return `<div class="who" title="${esc(s.name || "")} · ${roleName}">${esc((s.name || "").slice(0, 6))}<br>${s.mode === "demo" ? "데모" : esc(roleName || s.role || "")}</div>
       <button class="rail-btn" data-app="logout" title="${s.mode === "demo" ? "데모 끝내기" : "로그아웃"}" aria-label="로그아웃">${icon("log-out")}</button>`;
   }
   function settingsExtra() {
@@ -46,7 +49,7 @@ window.App = (function () {
     document.addEventListener("click", async e => {
       const b = e.target.closest("[data-app]"); if (!b) return;
       // 고정해 둔 페이지도 지운다 — 같은 기기로 다음 사람이 들어왔을 때 앞사람이 보던 플랜 주소로 열리지 않게
-      if (b.dataset.app === "logout") { await Store.signOut(); Shell.clearHome(); planCache = {}; Shell.refreshRailFoot(); location.hash = "#/login"; }
+      if (b.dataset.app === "logout") { await Store.signOut(); Shell.clearHome(); planCache.clear(); Shell.refreshRailFoot(); location.hash = "#/login"; }
     });
     Shell.view().innerHTML = `<div class="muted">불러오는 중…</div>`;
     await Store.init();
@@ -60,14 +63,13 @@ window.App = (function () {
     setTimeout(() => Offline.auto().catch(() => {}), 5000);   // 와이파이면 다가오는 플랜 미리 받기 · 지난 플랜 지우기
   }
 
-  function refresh() { planCache = {}; route(); }
+  function refresh() { planCache.clear(); route(); }
 
   async function route() {
     const my = ++seq;
     if (dispose) { try { dispose(); } catch (e) { /* 무시 */ } dispose = null; }
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-    const el = Shell.view();
-    el.onclick = null;
+    const el = Shell.freshView();   // 화면마다 새 상자 — 앞 화면이 걸어 둔 것은 옛 상자와 함께 사라진다
     document.querySelector(".content").scrollTop = 0;
     const s = Store.state();
     if (!s.mode || parts[0] === "login") return login(el);
@@ -81,8 +83,8 @@ window.App = (function () {
       if (top === "plans" && parts[1]) return await plan(el, parts.slice(1), my);
       if (top === "settings") { Shell.setTitle("설정"); Shell.setPanel("설정", ""); return Shell.settingsPage(el, backHash); }
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
-      if (top === "calendar") { Shell.setTitle("달력"); return await Overview.calendar(el, { planId: parts[1] }); }
-      if (top === "map") { Shell.setTitle("지도"); return await Overview.japan(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
+      if (top === "calendar") { Shell.setTitle("달력"); return await CalendarView.render(el, { planId: parts[1] }); }
+      if (top === "map") { Shell.setTitle("지도"); return await MapView.render(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
       if (top === "events") { Shell.setTitle("행사"); return keep(await EventsView.render(el, { ym: parts[1] }), my); }   // dispose: 머리줄 아래 보드 치우기
       location.hash = "#/plans";
     } catch (e) {
@@ -98,10 +100,11 @@ window.App = (function () {
 
   async function plan(el, [id, tab, sub, ...rest], my) {
     if (tab === "tc") { location.replace(`#/plans/${id}/${OLD_TC[sub] || "now"}`); return; }
-    if (!planCache[id]) planCache[id] = await Store.getPlan(id);
+    // 지도가 있는 탭(일정 · 지금)은 일본 지도 자료(data/japan.js)를 플랜 자료와 같이 받기 시작한다 — 차례로 기다리지 않게
+    if (tab === "schedule" || tab === "now") TripMap.ready();
+    if (!planCache.has(id)) planCache.set(id, await Store.getPlan(id));
     if (my !== seq) return;
-    const p = planCache[id];
-    window.TRIP = Object.assign({}, p.itinerary, { _prefs: p.pref_codes, _code: p.code, title: p.title });
+    const p = planCache.get(id);
     const allowed = tabsFor(Store.role());
     // 플랜에 들어오면 기본은 일정 탭 (일정 탭이 없는 고객은 지금 탭)
     if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${allowed.includes("schedule") ? "schedule" : "now"}`); return; }
@@ -120,7 +123,7 @@ window.App = (function () {
     {
       const shareUrl = new URL("share.html#" + p.share_token, location.href).href;
       el.innerHTML = `<div class="preview-bar">${icon("user", "ic-14")} 고객에게 보이는 화면입니다 (참가 고객 로그인 · 공유 링크).
-          ${Store.isOffice() ? (p.share_enabled ? `<button class="btn sm" id="cp">${icon("copy", "ic-14")} 공유 주소 복사</button>` : `<span class="badge p5">공유 꺼짐</span> <a href="#/plans/${id}/admin/summary">관리자 › 요약에서 켜기</a>`) : ""}</div><div id="proofs"></div><div id="cust"></div>`;
+          ${Store.isOffice() ? (p.share_enabled ? `<button class="btn sm" id="cp">${icon("copy", "ic-14")} 공유 주소 복사</button>` : `<span class="badge p5">공유 꺼짐</span> <a href="#/plans/${p.id}/admin/summary">관리자 › 요약에서 켜기</a>`) : ""}</div><div id="proofs"></div><div id="cust"></div>`;
       custWithProofs(el, p);
       const cp = el.querySelector("#cp"); if (cp) cp.onclick = () => Shell.copyText(shareUrl, "고객 공유 주소를 복사했습니다");
     }
@@ -167,14 +170,14 @@ window.App = (function () {
       Shell.setTitle("확인하지 못함");
       el.innerHTML = `<div class="login"><div class="card"><h3>참가하신 여행을 확인하지 못했습니다</h3>
         <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정으로 로그인됐지만, 참가 여행을 조회하다 오류가 났습니다. 통신 상태를 확인한 뒤 다시 시도해 주세요.<br>
-          계속 안 되면 야호트래블(055-736-6068)로 알려 주세요.</p>
+          계속 안 되면 야호트래블(${esc(window.APP_CONFIG.tel)})로 알려 주세요.</p>
         <div class="row-actions"><button class="btn primary" onclick="location.reload()">다시 시도</button><button class="btn" data-app="logout">로그아웃</button></div></div></div>`;
       return;
     }
     Shell.setTitle("권한 없음");
     el.innerHTML = `<div class="login"><div class="card"><h3>연결된 여행이 없는 계정입니다</h3>
       <p class="muted" style="font-size:14px">${esc(s.email || "")} 계정은 로그인됐지만 직원으로 등록돼 있지 않고, 이 이메일로 참가 신청된 여행도 없습니다.<br>
-        고객이시면 신청할 때 알려 주신 이메일 계정으로 다시 로그인하시거나 야호트래블(055-736-6068)에 이메일 등록을 요청하세요.</p>
+        고객이시면 신청할 때 알려 주신 이메일 계정으로 다시 로그인하시거나 야호트래블(${esc(window.APP_CONFIG.tel)})에 이메일 등록을 요청하세요.</p>
       <button class="btn" data-app="logout">로그아웃</button></div></div>`;
   }
 

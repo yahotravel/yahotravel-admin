@@ -32,6 +32,9 @@ jobs:
               const html = fs.readFileSync(f, "utf8");
               for (const m of html.matchAll(/<script>([^]*?)<\/script>/g)) new vm.Script(m[1], { filename: f });
             }'
+      - name: 캐시 태그 · 화면 폭 기준 검사
+        # 태그가 한 곳이라도 어긋나거나 ?v= 가 빠지면 고쳐 올려도 기기에 옛 파일이 남는다. 화면 폭 기준은 js/util.js 의 다섯 값만 쓴다
+        run: node tools/version.mjs --check
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -43,7 +43,7 @@ window.CustomerView = (function () {
         <div style="font-size:13px;font-weight:700;letter-spacing:.04em">YAHO TRAVEL · ${fmtDate(plan.start_date, true)} ~ ${fmtDate(plan.end_date, true)} · ${nights(plan)}박 ${nights(plan) + 1}일</div>
         <h1>${esc(A.headline || plan.title)}</h1>
         ${A.lead ? `<p>${esc(A.lead)}</p>` : ""}
-        <p style="font-size:14px;opacity:.85">${esc(plan.group_name || "")}${plan.group_name ? " · " : ""}${plan.pax}명</p>
+        <p style="font-size:14px;opacity:.85">${esc(plan.group_name || "")}${plan.group_name ? " · " : ""}${esc(plan.pax)}명</p>
       </section>
 
       ${(A.highlights || []).length ? `<div class="hl">${A.highlights.map((h, i) => `<div class="card">
@@ -59,12 +59,12 @@ window.CustomerView = (function () {
         ${M.note ? `<div class="muted" style="font-size:13px;margin-top:6px">${esc(M.note)}</div>` : ""}</div>` : ""}
       <div class="grid g2">${(T.flights || []).map((f, i) => `<div class="card">
         <div class="muted" style="font-size:13px">${leg(f, i)}${f.team ? " · " + esc(f.team) : ""} · ${fmtDate(f.date, true)} · ${esc(f.no)}</div>
-        <div class="flight-card"><div><div class="t">${f.dep}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${f.arr}</div>${esc(f.to)}</div></div></div>`).join("")}</div>
+        <div class="flight-card"><div><div class="t">${esc(f.dep)}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${esc(f.arr)}</div>${esc(f.to)}</div></div></div>`).join("")}</div>
 
       <h2>${icon("calendar")} 일정 한눈에</h2>
       <div class="days">${(T.days || []).map(d => {
-        const dc = dayColor(d.d), h = d.hotel ? places[d.hotel] : null;
-        return `<div class="d"><div class="dl"><span style="color:${dc.ink};background:${dc.fill};padding:1px 8px;border-radius:999px">${d.d}일차</span><small>${esc((T.dateLabels || [])[d.d - 1] || "")}</small></div>
+        const dc = dayColor(d.d, T.dayPalette), h = d.hotel ? places[d.hotel] : null;
+        return `<div class="d"><div class="dl"><span style="color:${dc.ink};background:${dc.fill};padding:1px 8px;border-radius:999px">${esc(d.d)}일차</span><small>${esc((T.dateLabels || [])[d.d - 1] || "")}</small></div>
           <div><div>${esc(d.summary)}</div>
           <div class="m">${icon("utensils", "ic-14")} 조 ${esc(d.meals[0])} · 중 ${esc(d.meals[1])} · 석 ${esc(d.meals[2])}<br>${icon("bed", "ic-14")} ${h ? esc(Shell.placeName(h)) : "귀국"}</div></div></div>`;
       }).join("")}</div>
@@ -82,12 +82,12 @@ window.CustomerView = (function () {
         ${contacts.filter(x => x.group === "company").map(x => callCard(x.role, x.tel, telHref(x), x.note)).join("")}
         ${callCard(`여행자보험${ins.company ? " · " + ins.company : ""}`, ins.phone, ins.phone ? telHref(ins) : null, ins.phone ? (ins.label || "해외 긴급지원 (24시간)") : "보험사 안내는 출발 전에 드립니다")}
       </div>
-      <p class="muted" style="font-size:12px;margin-top:24px">야호트래블 · 국내외여행업 제2026-000001호 · 055-736-6068</p>
+      <p class="muted" style="font-size:12px;margin-top:24px">야호트래블 · 국내외여행업 제2026-000001호 · ${esc(window.APP_CONFIG.tel)}</p>
     </div>`;
   }
 
   function callCard(label, num, href, note) {
-    return href ? `<a class="card call" href="${href}"><span class="ic-wrap">${icon("phone")}</span><span><b>${esc(label)}</b><span class="num" style="display:block">${esc(num)}</span>${note ? `<small>${esc(note)}</small>` : ""}</span></a>`
+    return href ? `<a class="card call" href="${esc(href)}"><span class="ic-wrap">${icon("phone")}</span><span><b>${esc(label)}</b><span class="num" style="display:block">${esc(num)}</span>${note ? `<small>${esc(note)}</small>` : ""}</span></a>`
       : `<div class="card call missing"><span class="ic-wrap">${icon("phone")}</span><span><b>${esc(label)}</b>${note ? `<small>${esc(note)}</small>` : ""}</span></div>`;
   }
 

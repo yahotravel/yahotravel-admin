@@ -47,9 +47,8 @@ window.Store = (function () {
   /* ---------- Supabase 불러오기 ---------- */
   function loadSdk() {
     if (window.supabase && window.supabase.createClient) return Promise.resolve();
-    return new Promise((res, rej) => {
-      const s = document.createElement("script"); s.src = CFG.supabaseJs; s.onload = res; s.onerror = () => rej(new Error("sdk")); document.head.appendChild(s);
-    });
+    // 못 받으면 "sdk" 오류로 알린다 — isNetErr 가 이 글자를 보고 「통신 안 됨」으로 알아본다
+    return Shell.loadScript(CFG.supabaseJs).catch(() => { throw new Error("sdk"); });
   }
   async function client() {
     if (sb) return sb;
@@ -222,9 +221,27 @@ window.Store = (function () {
     const rows = check(await (await client()).from("plan_finance").select("*").eq("plan_id", id));
     return rows[0] || { plan_id: id, fx: 9, price_per_person: 0, items: [] };
   }
+  // 비용은 한 줄(plan_finance)을 통째로 덮어쓴다. f.updated_at(화면이 읽었을 때의 시각)이 있으면 그 뒤로 아무도 고치지 않았을 때만 저장한다 —
+  //   두 사람이 같은 플랜의 비용을 열어 두고 차례로 저장해도, 먼저 저장한 내용이 조용히 지워지지 않는다 (savePlan 과 같은 방식).
+  // 저장된 줄을 돌려준다(새 updated_at 포함). 부른 쪽은 화면 사본에 덮어써 다음 저장의 기준 시각을 맞춘다.
+  const FIN_CLASH = "그 사이 다른 곳에서 이 플랜의 비용을 고쳤습니다 — 저장하지 않았습니다. 새로 고친 뒤(F5) 다시 해 주세요";
   async function saveFinance(id, f) {
     if (mode === "demo") { demoOf(id).finance = f; demoSave(); return f; }
-    return check(await (await client()).from("plan_finance").upsert(Object.assign({ plan_id: id, fx: f.fx, price_per_person: f.price_per_person, items: f.items }, f.tiers ? { tiers: f.tiers } : {})).select("*"))[0];
+    const c = await client();
+    const row = Object.assign({ fx: f.fx, price_per_person: f.price_per_person, items: f.items }, f.tiers ? { tiers: f.tiers } : {});
+    if (!f.updated_at) {
+      // 비용 줄이 아직 없던 플랜 — 새로 넣는다. 그 사이 남이 먼저 넣었으면(같은 플랜 줄이 이미 있음 23505) 덮어쓰지 않는다
+      const r = await c.from("plan_finance").insert(Object.assign({ plan_id: id }, row)).select("*");
+      if (r.error && r.error.code === "23505") throw new Error(FIN_CLASH);
+      const made = check(r)[0];
+      if (!made) throw new Error("저장하지 못했습니다 — 저장한 비용을 돌려받지 못했습니다");
+      return made;
+    }
+    const saved = check(await c.from("plan_finance").update(row).eq("plan_id", id).eq("updated_at", f.updated_at).select("*"))[0];
+    if (saved) return saved;
+    const cur = check(await c.from("plan_finance").select("updated_at").eq("plan_id", id))[0];
+    if (cur && cur.updated_at !== f.updated_at) throw new Error(FIN_CLASH);
+    throw new Error("저장하지 못했습니다 — 권한이 없거나 지워진 플랜입니다");
   }
 
   /* ---------- 고객 명단 ---------- */
@@ -305,6 +322,17 @@ window.Store = (function () {
     check(await (await client()).storage.from("plan-files").upload(path, file, { upsert: false }));
     return path;
   }
+  // 저장소(plan-files)의 파일을 지운다 — 목록에서 뺀 서류 · 홍보물 · 증빙, 바꿔 올려 쓸모없어진 옛 파일, 저장에 실패해 어디에도 걸리지 않은 방금 올린 파일.
+  //   되돌릴 수 없으므로 부르는 쪽은 그 파일이 더 이상 어디에도 걸려 있지 않다는 것(DB 저장이 끝남 · 저장이 실패함)을 안 뒤에만 부른다.
+  //   이 기기에 미리 받아 둔 사본(yaho-files-v1)도 같이 지운다. 실제로 지운 개수를 돌려준다 — 권한이 없으면 오류 없이 0 이 온다.
+  //   데모는 저장소가 없으므로 모두 지운 것으로 친다
+  async function removeFiles(paths) {
+    paths = [...new Set((paths || []).filter(p => typeof p === "string" && p))];
+    if (!paths.length || mode === "demo") return paths.length;
+    const gone = check(await (await client()).storage.from("plan-files").remove(paths)) || [];
+    if (window.caches) await caches.open(FILES_CACHE).then(c => Promise.all(paths.map(p => c.delete(fileKey(p))))).catch(() => {});
+    return gone.length;
+  }
   // 미리 받은 파일이 있으면 그것(통신 없이), 없으면 5분짜리 주소.
   // 미리 받은 파일로 만든 주소(blob:)도 5분 뒤 거둔다 — 그냥 두면 창을 닫을 때까지 파일이 메모리에 잡혀 있다
   const FILE_URL_MS = 300000;
@@ -384,5 +412,5 @@ window.Store = (function () {
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
-    uploadFile, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
+    uploadFile, removeFiles, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
 })();

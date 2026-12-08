@@ -12,7 +12,7 @@
  *   TcView.render 는 화면을 떠날 때 부를 치우기 함수(타이머 · 위치 추적 · 지도 · 리스너)를 돌려준다.
  */
 window.TcView = (function () {
-  const { esc, icon, toMin, hhmm, dur, haversine, KIND, dayColor, telHref, fmtDate, dirLink, mapsLink } = Shell;
+  const { esc, icon, toMin, hhmm, dur, haversine, kindOf, dayColor, telHref, fmtDate, dirLink, mapsLink } = Shell;
   const DAY = 1440;
   const TODO = {
     meet: "인원 · 여권 소지 확인", task: "여권 · 탑승권 · 수하물 확인", flight: "탑승구 앞 인원 확인 후 탑승",
@@ -85,7 +85,7 @@ window.TcView = (function () {
         <div class="sb-days" id="sb-days" hidden>${T.dates.map((dt, i) => `<button data-d="${i + 1}">${esc(T.dateLabels[i] || dt)} · ${i + 1}일차</button>`).join("")}</div>
       </div>`; }
     const sbar = bar.firstElementChild || bar;
-    const narrowQ = matchMedia("(max-width: 960px)");
+    const narrowQ = Shell.mq("drawer");
     function placeBar() {
       if (NOW || !el.isConnected) return;
       if (narrowQ.matches) { Shell.setHeaderExtra(sbar); if (sbar.parentElement === el) sbar.remove(); }
@@ -105,7 +105,7 @@ window.TcView = (function () {
     const curT = () => st.mode === "live" ? liveT().t : st.t;
     // 이동 중 위치: 지도에 그린 도로 경로(data/roads) 위를 따라간다. 경로가 없으면 출발 · 경유 · 도착을 잇는 직선
     function along(it, f) {
-      const path = TripMap.movePath ? TripMap.movePath(it) : null;
+      const path = TripMap.movePath(plan, it);
       const pts = path && path.length > 1 ? path.map(([lon, lat]) => ({ lat, lon })) : [it.from, it.via, it.to].filter(Boolean).map(p => PL[p]);
       const segs = []; let tot = 0;
       for (let i = 1; i < pts.length; i++) { const l = haversine(pts[i - 1], pts[i]); segs.push(l); tot += l; }
@@ -161,7 +161,7 @@ window.TcView = (function () {
     function hotelLinks(it) {
       const id = hotelOf(it), p = PL[id], c = (T.contacts || []).find(c => c.hotel === id && (c.tel || c.intl)) || {};
       const tel = p.tel || c.tel, href = tel ? telHref({ tel, intl: c.intl || (/^0(?!120)/.test(tel) ? "+81" + tel.slice(1) : tel) }) : null;
-      return (href ? `<a class="chip" href="${href}">${icon("phone", "ic-14")} ${esc(tel)}</a>`
+      return (href ? `<a class="chip" href="${esc(href)}">${icon("phone", "ic-14")} ${esc(tel)}</a>`
           : `<a class="chip" target="_blank" rel="noopener" href="${Shell.telSearch(p)}">${icon("phone", "ic-14")} 전화번호 찾기</a>`)
         + (p.lat ? `<a class="chip" target="_blank" rel="noopener" href="${mapsLink(p)}">${icon("map-pin", "ic-14")} ${esc(Shell.placeName(p))}</a>` : "");
     }
@@ -217,9 +217,9 @@ window.TcView = (function () {
         const proc = nx && needsProc(nx) ? procText(nx) : "";
         const docs = nx ? docsFor(nx) : [];
         // 첫 줄: 일정 제목 · n일차 배지 · (오른쪽) 남은 시간. 비고("확정 전 (안)" 등)는 지금 화면에 싣지 않는다
-        $("#cur").innerHTML = nx ? `<div class="now-head"><span class="big${Shell.ck(nx.title)}">${esc(nx.title)}</span><span class="badge p${dayColor(nx.d).p}">${nx.d}일차</span>
+        $("#cur").innerHTML = nx ? `<div class="now-head"><span class="big${Shell.ck(nx.title)}">${esc(nx.title)}</span><span class="badge p${dayColor(nx.d, T.dayPalette).p}">${esc(nx.d)}일차</span>
             <span class="now-left">${cur ? "지금 · " + dur(cur.b - t) + " 남음" : until(nx.a - t)}</span></div>
-          <div class="meta">${icon(KIND[nx.kind][0], "ic-14")} <b style="color:var(--fg)">${nx.s} – ${nx.e}</b>${nx.place && PL[nx.place] ? " · " + esc(Shell.placeName(PL[nx.place])) : ""}</div>
+          <div class="meta">${icon(kindOf(nx.kind)[0], "ic-14")} <b style="color:var(--fg)">${esc(nx.s)} – ${esc(nx.e)}</b>${nx.place && PL[nx.place] ? " · " + esc(Shell.placeName(PL[nx.place])) : ""}</div>
           ${cur ? `<div class="bar"><span style="width:${((t - cur.a) / (cur.b - cur.a) * 100).toFixed(1)}%"></span></div>` : ""}
           ${proc ? `<div class="proc">${icon("check", "ic-14")} <b>수속</b> ${esc(proc)}</div>` : ""}
           ${isAirport(nx) || hotelOf(nx) || docs.length ? `<div class="chips">${isAirport(nx) ? airportLinks(nx) : ""}${hotelOf(nx) ? hotelLinks(nx) : ""}${docs.filter(([d]) => !/e.?티켓|이티켓|항공권/i.test(d.title)).map(([d, i]) => `<button class="chip" data-doc="${i}">${icon("file-text", "ic-14")} ${esc(d.title)}</button>`).join("")}</div>` : ""}`
@@ -234,7 +234,7 @@ window.TcView = (function () {
           const straight = here ? haversine(here, to) : null;
           $("#mv").innerHTML = `<div class="now-head"><span class="big${Shell.ck(Shell.placeName(PL[mv.from]) + " → " + Shell.placeName(to))}">${esc(Shell.placeName(PL[mv.from]))} → ${esc(Shell.placeName(to))}</span>
               <span class="now-left">${moving ? "이동 중" : until(mv.a - t)}</span></div>
-            <div class="meta">${icon("car", "ic-14")} ${moving ? "이동 중" : "다음 이동"} · ${mv.d !== d ? mv.d + "일차 " : ""}${mv.s} 출발</div>
+            <div class="meta">${icon("car", "ic-14")} ${moving ? "이동 중" : "다음 이동"} · ${mv.d !== d ? esc(mv.d) + "일차 " : ""}${esc(mv.s)} 출발</div>
             ${mv.via ? `<div class="meta">${esc(Shell.placeName(PL[mv.via]))} 경유</div>` : ""}
             <div class="stat-row">
               <div class="stat"><div class="v">${left == null ? "—" : left.toFixed(left < 10 ? 1 : 0) + "km"}</div><div class="l">${moving ? "남은 거리" : "도로 거리"}</div></div>
@@ -243,11 +243,11 @@ window.TcView = (function () {
             <a class="btn primary sm" style="margin-top:8px" target="_blank" rel="noopener" href="${dirLink(to)}">${icon("navigation", "ic-14")} 구글맵 길 안내</a>`;
         } else if (mv && mv.kind === "flight") {
           $("#mv").innerHTML = `<div class="now-head"><span class="big${Shell.ck(mv.title)}">${esc(mv.title)}</span><span class="now-left">${S.cur === mv ? "비행 중" : until(mv.a - t)}</span></div>
-            <div class="meta">${icon("plane", "ic-14")} ${S.cur === mv ? "도착까지 " + dur(mv.b - t) : `${mv.d !== d ? mv.d + "일차 " : ""}${mv.s} – ${mv.e}`}</div>
+            <div class="meta">${icon("plane", "ic-14")} ${S.cur === mv ? "도착까지 " + dur(mv.b - t) : `${mv.d !== d ? esc(mv.d) + "일차 " : ""}${esc(mv.s)} – ${esc(mv.e)}`}</div>
             ${S.cur === mv ? "" : `<div class="proc">${icon("check", "ic-14")} <b>수속</b> 탑승 수속은 출발 2시간 전부터 · 여권 · 탑승권</div>`}`;
         } else $("#mv").innerHTML = `<div class="now-head"><span class="big">남은 이동 없음</span></div>`;
       } else {
-        setList($("#all-days"), T.dates.map((_, i) => Itin.day(i + 1, { now: nowRef, links: true })).join(""));
+        setList($("#all-days"), T.dates.map((_, i) => Itin.day(T, i + 1, { now: nowRef, links: true })).join(""));
       }
       const nx = S.next;
       map.update({ day: d, car: here ? { lat: here.lat, lon: here.lon } : null, focus: nx ? (nx.place || nx.to) : null });
@@ -297,25 +297,25 @@ window.TcView = (function () {
       const li = e.target.closest(".tl li[data-item]"); if (NOW || !li) return;
       jump(ITEMS[+li.dataset.item].a);
     };
-    map = TripMap.create($("#map"), { onPick: (pid, a) => Shell.toast(a ? a.name : Shell.placeName(PL[pid])) });
+    map = TripMap.create($("#map"), { plan, onPick: (pid, a) => Shell.toast(a ? a.name : Shell.placeName(PL[pid])) });
     // 좁은 화면(지도 위 · 일정 아래): 재생 막대 · 지도 · 일정 상자가 한 화면에 들어가도록 일정 상자 높이를 맞춘다
     function fitList() {
       const sc = el.closest(".content");
       if (NOW) { // 지도가 화면 아래 끝까지 — 카드 · 지도가 한 화면에 들어가게
         const mb = el.querySelector("#map .map-body"); if (!mb || !sc || !el.isConnected) return;
         const h = sc.getBoundingClientRect().bottom - mb.getBoundingClientRect().top - 16;
-        mb.style.height = Math.max(innerWidth > 900 ? 360 : 220, h) + "px"; return;
+        mb.style.height = Math.max(innerWidth > Shell.BP.nowStack ? 360 : 220, h) + "px"; return;
       }
       const box = $("#all-days"), grid = el.querySelector(".full-grid");
       if (!box || !grid || !sc || !el.isConnected) return;
       // 넓은 화면(지도 · 일정 나란히) 또는 지도 고정을 끈 좁은 화면: 상자 높이를 자르지 않는다 (페이지째 스크롤)
-      if (innerWidth > 1100 || !document.querySelector(".app.map-fixed")) { box.style.maxHeight = ""; return; }
+      if (innerWidth > Shell.BP.mapStack || !document.querySelector(".app.map-fixed")) { box.style.maxHeight = ""; return; }
       const gap = box.getBoundingClientRect().top - grid.getBoundingClientRect().top;
       box.style.maxHeight = Math.max(200, sc.clientHeight - gap - 12) + "px";
     }
     addEventListener("resize", fitList);
-    // 화면을 떠날 때: el(#view)은 다음 화면이 그대로 쓰므로 여기에 건 손댐 알아보기를 반드시 거둔다 — 안 거두면 화면을 오갈 때마다 쌓인다
-    // (el.onclick 은 길잡이 app.js 가 화면을 바꿀 때마다 비운다)
+    // 화면을 떠날 때: 창 · 문서에 건 것(크기 바뀜 · 화면 폭 기준 · 타이머 · 위치 추적 · 지도)을 거둔다.
+    // el 에 건 것(누름 · 손댐 알아보기)은 상자째 버려진다(화면마다 새 상자 — Shell.freshView). 그래도 손댐 알아보기는 함께 거둔다
     const oldDispose = dispose;
     dispose = function () {
       removeEventListener("resize", fitList); narrowQ.removeEventListener("change", placeBar);
@@ -351,15 +351,15 @@ window.TcView = (function () {
         <div class="card" style="padding:12px 14px">
           <div class="spread"><div><span class="nm" style="font-weight:800;font-size:16px">${esc(m.name_ko)}</span>
             ${m.is_leader ? '<span class="badge p1">대표</span>' : ""} ${m.room_label ? `<span class="badge">객실 ${esc(m.room_label)}</span>` : ""}
-            <div class="muted" style="font-size:12px">${esc(m.name_en || "")}${m.gender ? " · " + (m.gender === "M" ? "남" : "여") : ""}${m.birth_date ? " · " + m.birth_date.slice(0, 4) + "년생" : ""}</div></div>
+            <div class="muted" style="font-size:12px">${esc(m.name_en || "")}${m.gender ? " · " + (m.gender === "M" ? "남" : "여") : ""}${m.birth_date ? " · " + esc(String(m.birth_date).slice(0, 4)) + "년생" : ""}</div></div>
             ${m.phone ? `<a class="btn primary" href="${telHref({ tel: "+82" + m.phone.replace(/^0/, "") })}">${icon("phone", "ic-14")} ${esc(m.phone)}</a>` : ""}</div>
           ${m.diet_note ? `<div class="note-box warn" style="margin:8px 0 0">${icon("alert", "ic-14")} ${esc(m.diet_note)}</div>` : ""}
           ${m.emergency_contact || m.note ? `<div class="muted" style="font-size:13px;margin-top:6px">${m.emergency_contact ? "국내 비상연락: " + esc(m.emergency_contact) : ""}${m.note ? " · " + esc(m.note) : ""}</div>` : ""}
         </div>`).join("")}</div>` : `<div class="empty" style="margin-top:10px">명단이 아직 없습니다 (관리자가 입력)</div>`}
       <h2>객실</h2>
       <div class="grid g2">${Object.entries(rooms).sort().map(([k, ms]) => `<div class="card"><b>객실 ${esc(k)}</b> <span class="muted">${ms.length}명</span><div>${ms.map(m => esc(m.name_ko)).join(", ")}</div></div>`).join("") || '<div class="muted">—</div>'}</div>
-      ${(T.rooms || []).length ? `<details style="margin-top:10px" class="card"><summary><b>호텔 예약번호</b></summary>${T.rooms.map(h => `<div style="margin-top:8px"><b>${h.night}박 · ${esc(Shell.placeName(T.places[h.hotel]))}</b>
-        ${h.list.map(r => `<div class="spread" style="font-size:13px;border-top:1px solid var(--line);padding:3px 0"><span style="font-family:var(--font-mono)">${esc(r.no)}</span><span>${r.pax}인${r.guide ? " · 인솔" : ""}</span></div>`).join("")}</div>`).join("")}</details>` : ""}`;
+      ${(T.rooms || []).length ? `<details style="margin-top:10px" class="card"><summary><b>호텔 예약번호</b></summary>${T.rooms.map(h => `<div style="margin-top:8px"><b>${esc(h.night)}박 · ${esc(Shell.placeName(T.places[h.hotel]))}</b>
+        ${h.list.map(r => `<div class="spread" style="font-size:13px;border-top:1px solid var(--line);padding:3px 0"><span style="font-family:var(--font-mono)">${esc(r.no)}</span><span>${esc(r.pax)}인${r.guide ? " · 인솔" : ""}</span></div>`).join("")}</div>`).join("")}</details>` : ""}`;
     const csv = el.querySelector("#csv");
     if (csv) csv.onclick = () => downloadRoster(plan, list);
   }
@@ -426,7 +426,7 @@ window.TcView = (function () {
       <div class="sos-sec">항공</div>
       <div class="grid g2">${(T.flights || []).map((f, fi) => `<div class="card big-able" data-flight="${fi}">
         <div class="spread"><b style="font-size:18px">${esc(f.no)}</b><span class="muted" style="font-size:13px">${f.team ? esc(f.team) + " · " : ""}${esc(f.airline || "")} · ${fmtDate(f.date, true)}</span></div>
-        <div class="flight-card" style="margin-top:6px"><div><div class="t">${f.dep}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${f.arr}</div>${esc(f.to)}</div></div>
+        <div class="flight-card" style="margin-top:6px"><div><div class="t">${esc(f.dep)}</div>${esc(f.from)}</div><div class="muted">${icon("plane")}</div><div><div class="t">${esc(f.arr)}</div>${esc(f.to)}</div></div>
         <a class="btn sm" style="margin-top:8px" target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent(f.no + " flight status")}">${icon("external", "ic-14")} 운항 상태</a></div>`).join("")}</div>
       <div class="sos-sec">여행자보험</div>
       ${CustomerView.callCard(ins.company ? ins.company + " " + (ins.label || "해외 긴급지원") : "보험사 미입력", ins.phone, ins.phone ? telHref(ins) : null, ins.phone ? (ins.policy ? "증권번호 " + ins.policy : "24시간") : (ins.note || (office ? "관리자 화면 › 일정 자료에서 입력" : "출발 전에 안내드립니다")))}
@@ -453,7 +453,7 @@ window.TcView = (function () {
           <div class="bc-label">${esc(label)}</div>
           ${num ? `<div class="bc-num">${esc(num)}</div>` : ""}
           ${note ? `<div class="bc-note">${esc(note)}</div>` : ""}
-          <div class="row-actions" style="justify-content:center;margin-top:18px">${href ? `<a class="btn primary" href="${href}">${icon("phone", "ic-14")} 전화 걸기</a>` : ""}<button class="btn" onclick="Shell.closeModal()">닫기</button></div></div>`, true);
+          <div class="row-actions" style="justify-content:center;margin-top:18px">${href ? `<a class="btn primary" href="${esc(href)}">${icon("phone", "ic-14")} 전화 걸기</a>` : ""}<button class="btn" onclick="Shell.closeModal()">닫기</button></div></div>`, true);
       } else if (fl) {
         const f = (T.flights || [])[+fl.dataset.flight]; if (!f) return;
         Shell.modal(`<div class="big-card">

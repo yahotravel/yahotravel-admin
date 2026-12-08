@@ -5,51 +5,90 @@
  *     바깥 서비스 없이 그린다(현장 통신이 약해도 보임).
  *   - 지도 API 보기: Leaflet + OpenStreetMap. 장소 하나하나를 실제 좌표로 찍고 확대 · 이동할 수 있다. 처음 누를 때만 불러온다.
  *   큰길은 전국 도로 칸(data/roads/tiles — 보이는 범위만 받는다), 이동 경로는 플랜별 파일(data/roads/<코드>.js)을 쓴다. 둘 다 OSM 가공.
- *   점 덜기(thinPath) · 이름표 자리(placeLabels) · 경계선(uniqueEdges) · 도로 칸은 지도 보기(overview.js) · 행사(events.js) · 미리 받기(offline.js)도 같이 쓴다.
- *   쓰는 법: const m = TripMap.create(el, { onPick }); m.update({ day, car, focus }); 화면을 떠날 때 m.destroy();
+ *   도도부현 외곽선(data/japan.js)은 지도를 그리는 화면이 처음 열릴 때만 불러온다(ready).
+ *   투영(proj · viewRange) · 점 덜기(thinPath) · 이름표 자리(placeLabels) · 경계선(uniqueEdges · allRings) · 도로 칸은
+ *   지도 보기(views/mapview.js) · 행사(views/events.js) · 미리 받기(offline.js)도 같이 쓴다.
+ *   쓰는 법: const m = TripMap.create(el, { plan, onPick }); m.update({ day, car, focus }); 화면을 떠날 때 m.destroy();
+ *     plan 은 플랜 한 줄(일정은 plan.itinerary) — 전역에 둔 플랜을 읽지 않는다.
  */
 window.TripMap = (function () {
-  const T = () => window.TRIP;
-  // 지역 묶음과 그릴 범위는 플랜 자료(itinerary.areas · bbox)에 있다
-  const AREAS_OF = () => T().areas || [];
-  const BB = () => T().bbox;
-  let AREAS = [];
-  function areaOf(pid) { return AREAS_OF().find(a => a.places.includes(pid)); }
-  function areaCenter(a) {
-    const ps = a.places.map(p => T().places[p]);
+  /* ---------- 일본 지도 자료 (data/japan.js — 도도부현 외곽선, 340KB) ----------
+   * 지도를 그리는 화면(일정 · 지금 · 지도 · 행사)이 처음 열릴 때만 불러온다 — 플랜 목록 · 관리자 화면만 볼 때는 받지 않는다.
+   * ready() → 받았으면 true. 못 받았으면 false 이고 기억하지 않는다(다음에 부르면 다시 받는다) */
+  let japanLoad = null;
+  function ready() {
+    if (window.JAPAN_PREFS) return Promise.resolve(true);
+    return japanLoad || (japanLoad = Shell.loadScript(`data/japan.js?v=${window.SiteVersion}`)
+      .then(() => !!window.JAPAN_PREFS, () => false).then(ok => { if (!ok) japanLoad = null; return ok; }));
+  }
+
+  // 지역 묶음과 그릴 범위는 플랜 자료(itinerary.areas · bbox)에 있다 — T 는 그 플랜의 일정 자료(plan.itinerary)
+  function areaOf(T, pid) { return (T.areas || []).find(a => a.places.includes(pid)); }
+  function areaCenter(T, a) {
+    const ps = a.places.map(p => T.places[p]);
     return { lat: ps.reduce((s, p) => s + p.lat, 0) / ps.length, lon: ps.reduce((s, p) => s + p.lon, 0) / ps.length };
   }
-  function areaDays(a) {
+  function areaDays(T, a) {
     const ds = new Set();
-    T().items.forEach(it => { [it.place, it.from, it.to].forEach(p => { if (p && a.places.includes(p)) ds.add(it.d); }); });
+    T.items.forEach(it => { [it.place, it.from, it.to].forEach(p => { if (p && a.places.includes(p)) ds.add(it.d); }); });
     return [...ds].sort();
   }
 
   // 이동 경로: data/roads/<코드>.js (OpenStreetMap 가공, 만들 때 경로를 미리 계산) — 처음 볼 때만 불러온다
   // 못 받았을 때: 통신이 끊긴 채였으면 기억하지 않아 다음에 그릴 때 다시 받는다. 통신 중이었으면 그 플랜에 경로 파일이 없는 것으로 보고
   //   이 창에서는 다시 묻지 않되(없는 파일을 지도를 열 때마다 묻지 않게), 통신이 돌아오면(online) 그 기록을 지운다
-  const roadsKey = () => T().roads || T()._code;
-  const roads = () => (window.TRIP_ROADS || {})[roadsKey()];
+  // 경로 파일 이름(k): 일정 자료가 따로 적어 둔 이름(itinerary.roads), 없으면 플랜 코드
+  const roadsKey = plan => (plan.itinerary || {}).roads || plan.code;
   const roadLoads = {}, roadMiss = new Set();
-  function loadRoads(key) {
-    const k = key || roadsKey();
+  function loadRoads(k) {
     if (!k || (window.TRIP_ROADS || {})[k]) return Promise.resolve(!!k);
-    return roadLoads[k] = roadLoads[k] || new Promise(res => {
-      const s = document.createElement("script"); s.src = `data/roads/${k}.js?v=${window.SiteVersion}`;
-      s.onload = () => res(true);
-      s.onerror = () => { s.remove(); if (navigator.onLine) roadMiss.add(k); else delete roadLoads[k]; res(false); };
-      document.head.appendChild(s);
-    });
+    return roadLoads[k] = roadLoads[k] || Shell.loadScript(`data/roads/${k}.js?v=${window.SiteVersion}`)
+      .then(() => true, () => { if (navigator.onLine) roadMiss.add(k); else delete roadLoads[k]; return false; });
   }
   addEventListener("online", () => { roadMiss.forEach(k => { delete roadLoads[k]; }); roadMiss.clear(); });
-  function movePath(it) {
-    const pl = T().places, seq = [it.from, it.via, it.to].filter(Boolean);
-    const r = roads() && roads().routes[seq.join(">")];
+  // 이동 일정 it 의 경로 [[lon, lat], …] — 받아 둔 도로 경로가 있으면 그것, 없으면 출발 · 경유 · 도착을 잇는 직선
+  function movePath(plan, it) {
+    const pl = plan.itinerary.places, seq = [it.from, it.via, it.to].filter(Boolean);
+    const rd = (window.TRIP_ROADS || {})[roadsKey(plan)], r = rd && rd.routes && rd.routes[seq.join(">")];
     return r || seq.map(p => [pl[p].lon, pl[p].lat]);
   }
   const SRC = () => "出典：国土数値情報（行政区域データ）国土交通省 · 加工 / 道路 © OpenStreetMap contributors";
 
-  /* ---------- 가볍게 그리기 공용 (지도 보기 overview.js 도 같이 쓴다) ----------
+  /* ---------- 투영 · 보이는 범위 (지도 보기 · 행사 · 미리 받기도 같이 쓴다) ----------
+   * proj(bb, box): 경위도 범위 bb({w,e,s,n})를 화면 상자 box({x,y,w,h}) 안에 비율을 지켜 가운데로 넣는다.
+   *   P(lon, lat) → [x, y], P.inv(x, y) → { lon, lat }.
+   * viewRange(P, W, H, margin): W×H 화면에 보이는 경위도 범위에 사방으로 화면의 margin 배(기본 0.5 = 반 화면)를 더한 것 —
+   *   도로 칸은 이 범위로 받는다(화면 밖 반 화면까지 받아 두어 끌어 옮겨도 바로 보인다).
+   * fitBox(W, H): 일정 지도(create)가 지도 범위를 넣는 상자 — 사방 28px 여백. */
+  function proj(bb, box) {
+    const k = Math.cos(((bb.s + bb.n) / 2) * Math.PI / 180);
+    const bw = (bb.e - bb.w) * k, bh = bb.n - bb.s;
+    const sc = Math.min(box.w / bw, box.h / bh);
+    const ox = box.x + (box.w - bw * sc) / 2, oy = box.y + (box.h - bh * sc) / 2;
+    const P = (lon, lat) => [ox + (lon - bb.w) * k * sc, oy + (bb.n - lat) * sc];
+    P.inv = (x, y) => ({ lon: bb.w + (x - ox) / (k * sc), lat: bb.n - (y - oy) / sc });   // 화면 → 경위도
+    return P;
+  }
+  function viewRange(P, W, H, margin) {
+    const m = margin == null ? 0.5 : margin, a = P.inv(-W * m, -H * m), b = P.inv(W * (1 + m), H * (1 + m));
+    return { w: a.lon, e: b.lon, n: a.lat, s: b.lat };
+  }
+  const fitBox = (W, H) => ({ x: 28, y: 28, w: W - 56, h: H - 56 });
+  /* 미리 받기(js/offline.js)용 — 지도를 처음 열었을 때 받게 될 도로 칸의 범위를, 그릴 때와 같은 계산(proj · viewRange)으로 구한다.
+   * 화면 크기는 기기마다 다르므로, 그 지도가 휴대폰에서 실제로 갖는 상자 모양들(boxes — [폭, 높이] 목록)의 범위를 합친다.
+   *   FIRST_BOXES = 일정 지도: 전체 화면 세로(20:9 휴대폰), 가로로 돌렸을 때(전체 화면 · 화면 안 지도 — 높이 340px 이상),
+   *                 세로에서 화면 안에 놓인 지도(CSS .full-grid .map-body · .now-map — 높이 270px 안팎)
+   * 폭이 좁을수록 · 모양이 길쭉할수록 요청 범위가 넓어지므로 가장 좁고 긴 상자들로 잰다 — 태블릿 · PC 의 더 크고 덜 길쭉한 상자는 대개 이 안에 든다.
+   * 이보다 더 좁거나 납작한 상자(창 폭 900 ~ 1100px 에서 「지금」 탭의 좁고 긴 지도, 가로로 돌린 휴대폰의 「지금」 탭 지도 등)는
+   * 화면 밖 여유분의 바깥쪽이 빠질 수 있다 — 첫 화면에 보이는 범위(요청 범위의 절반)는 어느 모양에서나 다 든다.
+   * fit(W, H) = 그 지도가 범위를 넣는 상자(fitBox 등), margin 은 viewRange 와 같다 */
+  const FIRST_BOXES = [[360, 800], [800, 340], [360, 270]];
+  function firstRange(bb, fit, margin, boxes) {
+    return (boxes || FIRST_BOXES).map(([W, H]) => viewRange(proj(bb, fit(W, H)), W, H, margin))
+      .reduce((a, b) => ({ w: Math.min(a.w, b.w), e: Math.max(a.e, b.e), s: Math.min(a.s, b.s), n: Math.max(a.n, b.n) }));
+  }
+
+  /* ---------- 가볍게 그리기 공용 (지도 보기 · 행사도 같이 쓴다) ----------
    * 경계 · 도로 자료는 화면 픽셀보다 훨씬 촘촘해 그대로 그리면 SVG가 수십만 자가 된다.
    * thinPath: 화면에서 MIN_PX보다 가까운 점은 건너뛰고, W·H를 주면 화면 밖에 있는 조각은 뺀다.
    * pts는 [lon, lat] 배열, P(lon, lat) → [x, y]. close면 닫힌 고리(Z). 그릴 것이 없으면 "". */
@@ -121,8 +160,9 @@ window.TripMap = (function () {
    * 점을 덜 때 양쪽이 다른 점을 건너뛰어 이중선이 된다. 그래서 고리를 선분으로 쪼개 같은 선분은 하나만 남기고,
    * 갈림점(셋 이상 만나는 점) 사이를 한 줄로 이어 돌려준다. 결과는 rings 배열마다 한 번만 계산해 둔다. */
   const edgeCache = new WeakMap();
+  // 전국 도도부현 고리 묶음 — 늘 같은 배열을 돌려줘야 uniqueEdges 가 한 번만 계산한다. 지도 자료가 아직 없으면 빈 목록(기억하지 않는다)
   let ALL_RINGS = null;
-  const allRings = () => ALL_RINGS || (ALL_RINGS = Object.values(window.JAPAN_PREFS || {}).flatMap(p => p.rings));
+  const allRings = () => ALL_RINGS || (window.JAPAN_PREFS ? (ALL_RINGS = Object.values(window.JAPAN_PREFS).flatMap(p => p.rings)) : []);
   function uniqueEdges(ringsList) {
     if (edgeCache.has(ringsList)) return edgeCache.get(ringsList);
     const key = q => q[0] + "," + q[1], pt = new Map(), seg = new Map(), adj = new Map();
@@ -190,12 +230,12 @@ window.TripMap = (function () {
       .finally(() => { delete tileLoads[lvl + k]; }))));
     return need.some(k => tileData[lvl].has(k));
   }
-  // 미리 받기(js/offline.js): 범위 bb에 걸친 칸 주소 전부 (main · detail, 목록 index.json 포함). 목록을 못 받았으면 null
-  async function tileUrlsIn(bb) {
+  // 미리 받기(js/offline.js): 범위 bb에 걸친 칸 주소 (levels: 받을 종류 — 기본 main · detail, 목록 index.json 포함). 목록을 못 받았으면 null
+  async function tileUrlsIn(bb, levels) {
     indexFailAt = 0;   // 사람이 누른 받기라 잠깐 쉬는 시간 없이 바로 다시 묻는다
     const ix = await loadIndex(); if (ix === NO_INDEX) return null;
     const ks = tileKeys(bb, ix);
-    return [`${TILE_DIR}/index.json?v=${window.SiteVersion}`, ...["main", "detail"].flatMap(l => ks.filter(k => ix[l] && ix[l][k]).map(k => tileUrl(l, k)))];
+    return [`${TILE_DIR}/index.json?v=${window.SiteVersion}`, ...(levels || ["main", "detail"]).flatMap(l => ks.filter(k => ix[l] && ix[l][k]).map(k => tileUrl(l, k)))];
   }
   // 지금 기억하고 있는 칸 중 bb에 걸친 선 (그리기는 동기로)
   function linesIn(bb, lvl) {
@@ -221,8 +261,9 @@ window.TripMap = (function () {
 
   function create(el, options) {
     options = options || {};
-    AREAS = AREAS_OF();
-    const state = { mode: "svg", day: null, car: null, focus: null, legend: !matchMedia("(max-width: 600px)").matches, full: false };   // 휴대폰은 범례를 처음에 숨김
+    const plan = options.plan, T = plan.itinerary, AREAS = T.areas || [];
+    const dayColor = d => Shell.dayColor(d, T.dayPalette);
+    const state = { mode: "svg", day: null, car: null, focus: null, legend: !Shell.mq("mapNote").matches, full: false };   // 휴대폰은 범례를 처음에 숨김
     el.classList.add("map-card");
     el.innerHTML = `
       <div class="map-body">
@@ -238,13 +279,13 @@ window.TripMap = (function () {
           <button class="icon-btn" data-m="reset" title="처음으로" aria-label="처음으로">${Shell.icon("rotate-ccw")}</button>
         </div>
         <div class="map-tip"></div>
-        <div class="map-legend"${state.legend ? "" : " hidden"}>${T().dateLabels.map((l, i) => `<div><i style="background:${Shell.dayColor(i + 1).mid}"></i>${i + 1}일차 ${l}</div>`).join("")}
+        <div class="map-legend"${state.legend ? "" : " hidden"}>${T.dateLabels.map((l, i) => `<div><i style="background:${dayColor(i + 1).mid}"></i>${i + 1}일차 ${Shell.esc(l)}</div>`).join("")}
           <div><i style="background:var(--fg);height:10px;width:10px;border-radius:50%"></i>현재 위치</div></div>
       </div>`;
     const svg = el.querySelector("svg.map");
     const tip = el.querySelector(".map-tip");
     const host = el.querySelector(".leaflet-host");
-    let leaflet = null, lLayers = null, gone = false;
+    let leaflet = null, lLayers = null, gone = false, landMiss = false;   // landMiss: 도도부현 외곽선(data/japan.js)을 못 받았다
 
     el.querySelector(".map-ctrl").addEventListener("click", e => {
       const b = e.target.closest("[data-m]"); if (!b) return;
@@ -311,14 +352,12 @@ window.TripMap = (function () {
     svg.addEventListener("click", e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
 
     /* ---------- 행정구역 보기 (SVG) ---------- */
+    // 기본 투영(지도 범위를 상자에 맞춤) 위에 배율 z · 이동 (tx, ty). 여기 P 는 (lat, lon) 순서로 받는다
     function projector(W, H) {
-      const BBOX = BB(), pad = 28, k = Math.cos(((BBOX.s + BBOX.n) / 2) * Math.PI / 180);
-      const bw = (BBOX.e - BBOX.w) * k, bh = BBOX.n - BBOX.s;
-      const sc = Math.min((W - pad * 2) / bw, (H - pad * 2) / bh);
-      const ox = (W - bw * sc) / 2, oy = (H - bh * sc) / 2;
-      const P = (lat, lon) => [(ox + (lon - BBOX.w) * k * sc) * view.z + view.tx, (oy + (BBOX.n - lat) * sc) * view.z + view.ty];
+      const P0 = proj(T.bbox, fitBox(W, H));
+      const P = (lat, lon) => { const [x, y] = P0(lon, lat); return [x * view.z + view.tx, y * view.z + view.ty]; };
       // 화면 (x, y) → 경위도. 보이는 범위(도로 칸 고르기)에 쓴다
-      P.inv = (x, y) => ({ lon: BBOX.w + ((x - view.tx) / view.z - ox) / (k * sc), lat: BBOX.n - ((y - view.ty) / view.z - oy) / sc });
+      P.inv = (x, y) => P0.inv((x - view.tx) / view.z, (y - view.ty) / view.z);
       return P;
     }
 
@@ -339,12 +378,12 @@ window.TripMap = (function () {
       const edge = uniqueEdges(allRings()).map(l => thinPath(l, PL, false, W, H)).join("");
       out += `<g class="vw"><path class="map-land" d="${land}"/><path class="map-land-edge" d="${edge}"/>`;
       // 바다 이름 (방향 잡기용)
-      const lbl = (lat, lon, t, cls) => { const [x, y] = P(lat, lon); return `<text class="map-label ${cls || "small"}" x="${x}" y="${y}" text-anchor="middle">${t}</text>`; };
-      (T().mapLabels || []).forEach(([la, lo, t]) => { out += lbl(la, lo, t, "small"); });
+      const lbl = (lat, lon, t, cls) => { const [x, y] = P(lat, lon); return `<text class="map-label ${cls || "small"}" x="${x}" y="${y}" text-anchor="middle">${Shell.esc(t)}</text>`; };
+      (T.mapLabels || []).forEach(([la, lo, t]) => { out += lbl(la, lo, t, "small"); });
 
       // 큰길 (고속 · 국도 · 주요지방도) — 굵은 길이 위로 오게 p → t → m 순서
       // 보이는 범위(+반 화면 여유)의 칸 자료. 아직 없는 칸은 받아 와서 다시 그린다. 2배 이상 확대하면 주요지방도까지
-      const a0 = P.inv(-W / 2, -H / 2), a1 = P.inv(W * 1.5, H * 1.5), vb = { w: a0.lon, e: a1.lon, n: a0.lat, s: a1.lat };
+      const vb = viewRange(P, W, H);
       const detail = view.z >= DETAIL_ZOOM;
       const rl = linesIn(vb, "main").concat(detail ? linesIn(vb, "detail") : []);
       out += roadPaths(rl, PL, W, H, detail ? ALL_ROADS : MAIN_ROADS);
@@ -352,9 +391,9 @@ window.TripMap = (function () {
 
       // 동선 — 도로 자료가 있으면 큰길을 따라, 없으면 직선
       const segs = [];
-      T().items.filter(it => it.kind === "move").forEach(it => {
-        const c = Shell.dayColor(it.d);
-        const pts = movePath(it).map(([lon, lat]) => P(lat, lon));
+      T.items.filter(it => it.kind === "move").forEach(it => {
+        const c = dayColor(it.d);
+        const pts = movePath(plan, it).map(([lon, lat]) => P(lat, lon));
         segs.push(...toSegs(pts));
         const dim = state.day && state.day !== it.d;
         out += `<polyline points="${pts.map(p => p.map(v => Math.round(v * 10) / 10).join(",")).join(" ")}" fill="none" stroke="${c.mid}" stroke-width="${dim ? 3 : 4.5}" stroke-linecap="round" stroke-linejoin="round" opacity="${dim ? 0.4 : 0.95}"/>`;
@@ -362,16 +401,16 @@ window.TripMap = (function () {
 
       // 지역 표시
       // 이름표 자리: 다른 지점 · 이동 경로를 가리지 않는 쪽으로 (괄호 부분은 빼고)
-      const marks = AREAS.map(a => { const [x, y] = pt(areaCenter(a)); return { x, y, r: a.small ? 6 : 10, text: shortName(a.name) }; });
+      const marks = AREAS.map(a => { const [x, y] = pt(areaCenter(T, a)); return { x, y, r: a.small ? 6 : 10, text: shortName(a.name) }; });
       const labels = placeLabels(marks, segs, W, H);
       AREAS.forEach((a, i) => {
-        const days = areaDays(a), lb = labels[i];
+        const days = areaDays(T, a), lb = labels[i];
         const on = !state.day || days.includes(state.day);
-        const [x, y] = pt(areaCenter(a));
-        const c = Shell.dayColor(state.day && days.includes(state.day) ? state.day : days[0]);
+        const [x, y] = pt(areaCenter(T, a));
+        const c = dayColor(state.day && days.includes(state.day) ? state.day : days[0]);
         const focus = state.focus && a.places.includes(state.focus);
         const r = a.small ? 6 : 10;
-        out += `<g class="area" data-area="${a.id}" style="cursor:pointer" opacity="${on ? 1 : 0.55}">
+        out += `<g class="area" data-area="${i}" style="cursor:pointer" opacity="${on ? 1 : 0.55}">
           <circle cx="${x}" cy="${y}" r="${r + (focus ? 6 : 0)}" fill="${c.fill}" stroke="${focus ? "var(--fg)" : c.ink}" stroke-width="${focus ? 3 : 2}"/>
           ${a.small ? "" : `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="11" font-weight="800" fill="${c.ink}" style="pointer-events:none">${i + 1}</text>`}
           <text class="map-label" x="${lb.x}" y="${lb.y}" text-anchor="${lb.anchor}"><title>${Shell.esc(a.name)}</title>${Shell.esc(marks[i].text)}</text>
@@ -386,18 +425,18 @@ window.TripMap = (function () {
       drawn = { z: view.z, tx: view.tx, ty: view.ty };
     }
     // 지역 표시의 말풍선 · 클릭은 svg 하나에 한 번만 건다 (다시 그릴 때마다 걸지 않음)
-    const areaAt = e => { const g = e.target.closest && e.target.closest(".area"); return g && AREAS.find(x => x.id === g.dataset.area); };
-    svg.addEventListener("mouseover", e => { const a = areaAt(e); if (!a) return; tip.style.display = "block"; tip.textContent = `${a.name} · ${areaDays(a).map(d => d + "일차").join(", ")}`; });
+    // (data-area 는 지역 묶음의 순번 — 자료의 id 는 빠졌거나 겹칠 수 있어 쓰지 않는다)
+    const areaAt = e => { const g = e.target.closest && e.target.closest(".area"); return g && AREAS[+g.dataset.area]; };
+    svg.addEventListener("mouseover", e => { const a = areaAt(e); if (!a) return; tip.style.display = "block"; tip.textContent = `${a.name} · ${areaDays(T, a).map(d => d + "일차").join(", ")}`; });
     svg.addEventListener("mouseout", e => { if (areaAt(e) && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".area"))) tip.style.display = "none"; });
     svg.addEventListener("click", e => { if (dragged) return; const a = areaAt(e); if (a && options.onPick) options.onPick(a.places[0], a); });
 
     /* ---------- 지도 API 보기 (Leaflet + OSM) ---------- */
     function loadLeaflet() {
       if (window.L) return Promise.resolve();
-      return new Promise((res, rej) => {
-        const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
-        const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = res; s.onerror = rej; document.head.appendChild(s);
-      });
+      const C = window.APP_CONFIG;
+      if (!document.getElementById("leaflet-css")) { const css = document.createElement("link"); css.id = "leaflet-css"; css.rel = "stylesheet"; css.href = C.leafletCss; document.head.appendChild(css); }
+      return Shell.loadScript(C.leafletJs);
     }
     function drawApi(fit) {
       loadLeaflet().then(() => {
@@ -409,21 +448,21 @@ window.TripMap = (function () {
           fit = true;
         }
         lLayers.clearLayers();
-        const pl = T().places;
-        T().items.filter(it => it.kind === "move").forEach(it => {
+        const pl = T.places;
+        T.items.filter(it => it.kind === "move").forEach(it => {
           const dim = state.day && state.day !== it.d;
-          L.polyline(movePath(it).map(([lon, lat]) => [lat, lon]),
-            { color: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(it.d).p}-m`).trim(), weight: dim ? 3 : 5, opacity: dim ? 0.4 : 0.9 }).addTo(lLayers);
+          L.polyline(movePath(plan, it).map(([lon, lat]) => [lat, lon]),
+            { color: getComputedStyle(document.documentElement).getPropertyValue(`--sp${dayColor(it.d).p}-m`).trim(), weight: dim ? 3 : 5, opacity: dim ? 0.4 : 0.9 }).addTo(lLayers);
         });
         const bounds = [];
         Object.entries(pl).forEach(([id, p]) => {
           if (p.offmap) return;
-          const days = T().items.filter(it => [it.place, it.from, it.to].includes(id)).map(it => it.d);
+          const days = T.items.filter(it => [it.place, it.from, it.to].includes(id)).map(it => it.d);
           const dimP = state.day && !days.includes(state.day);
           bounds.push([p.lat, p.lon]);
-          L.circleMarker([p.lat, p.lon], { radius: id === state.focus ? 11 : dimP ? 6 : 8, color: "#fff", weight: 2, opacity: dimP ? 0.5 : 1, fillColor: getComputedStyle(document.documentElement).getPropertyValue(`--sp${Shell.dayColor(days[0] || 1).p}-d`).trim(), fillOpacity: dimP ? 0.45 : 1 })
-            .bindTooltip(`${Shell.placeName(p)}${p.tbd ? " (" + p.tbd + ")" : ""}`).addTo(lLayers)
-            .on("click", () => options.onPick && options.onPick(id, areaOf(id)));
+          L.circleMarker([p.lat, p.lon], { radius: id === state.focus ? 11 : dimP ? 6 : 8, color: "#fff", weight: 2, opacity: dimP ? 0.5 : 1, fillColor: getComputedStyle(document.documentElement).getPropertyValue(`--sp${dayColor(days[0] || 1).p}-d`).trim(), fillOpacity: dimP ? 0.45 : 1 })
+            .bindTooltip(Shell.esc(`${Shell.placeName(p)}${p.tbd ? " (" + p.tbd + ")" : ""}`)).addTo(lLayers)   // 말풍선은 HTML 로 들어간다
+            .on("click", () => options.onPick && options.onPick(id, areaOf(T, id)));
         });
         if (state.car) L.circleMarker([state.car.lat, state.car.lon], { radius: 9, color: "#fff", weight: 3, fillColor: "#111", fillOpacity: 1 }).bindTooltip("현재 위치").addTo(lLayers);
         if (state.focus && pl[state.focus] && !pl[state.focus].offmap) leaflet.panTo([pl[state.focus].lat, pl[state.focus].lon]);
@@ -436,12 +475,14 @@ window.TripMap = (function () {
       const api = state.mode === "api";
       svg.style.display = api ? "none" : "block";
       host.hidden = !api;
-      el.querySelector(".map-src").textContent = api ? "" : SRC();
+      el.querySelector(".map-src").textContent = api ? "" : landMiss ? "지도 바탕을 불러오지 못했습니다 — 통신 상태를 확인한 뒤 다시 열어 주세요" : SRC();
       if (api) drawApi(fit); else drawSvg();
     }
 
     redraw();
-    loadRoads().then(ok => { if (ok && el.isConnected) redraw(); });   // 이동 경로(routes)
+    // 도도부현 외곽선이 아직 없으면(이 창에서 지도를 처음 연다) 받아서 다시 그린다 — 일정 · 경로는 기다리지 않고 먼저 보인다
+    if (!window.JAPAN_PREFS) ready().then(ok => { landMiss = !ok; if (el.isConnected && !gone) redraw(); });
+    loadRoads(roadsKey(plan)).then(ok => { if (ok && el.isConnected) redraw(); });   // 이동 경로(routes)
     prefetchMain();                                                      // 여유 있을 때 전국 고속 · 국도 칸 미리 받기
     return {
       update(o) { const dayChanged = "day" in o && o.day !== state.day; Object.assign(state, o); redraw(dayChanged); },
@@ -455,7 +496,7 @@ window.TripMap = (function () {
     };
   }
 
-  // 도로선(m 고속 · t 국도 · p 주요지방도) SVG 경로 — 지도 보기(overview)에서도 같이 쓴다.
+  // 도로선(m 고속 · t 국도 · p 주요지방도) SVG 경로 — 지도 화면(mapview.js)에서도 같이 쓴다.
   // lines: [[종류, [[lon, lat], …]], …] (linesIn으로 얻은 칸 자료), P(lon, lat) → [x, y], W·H는 화면 크기
   // 화면 밖 선은 빼고 점은 thinPath로 덜어낸다. cls: 그릴 종류 (넓게 볼 때 MAIN_ROADS, 가까이 볼 때 ALL_ROADS)
   const ALL_ROADS = ["p", "t", "m"], MAIN_ROADS = ["t", "m"], DETAIL_ZOOM = 2;
@@ -466,5 +507,5 @@ window.TripMap = (function () {
     }).join("");
   }
 
-  return { create, loadRoads, roadPaths, movePath, thinPath, uniqueEdges, loadTiles, tileUrlsIn, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, shortName, placeLabels, toSegs };
+  return { create, ready, loadRoads, roadPaths, movePath, proj, viewRange, fitBox, firstRange, thinPath, uniqueEdges, allRings, loadTiles, tileUrlsIn, linesIn, prefetchMain, MAIN_ROADS, ALL_ROADS, DETAIL_ZOOM, shortName, placeLabels, toSegs };
 })();

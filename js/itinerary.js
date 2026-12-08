@@ -1,42 +1,42 @@
 /**
  * @file js/itinerary.js
  * @description 일정 자료(itinerary) 공용 — 일정 목록 그리기와 저장 전 검사.
- *   Itin.day(d, { now, links }) → 그날의 타임라인 HTML (일정 탭 tc.js 가 쓴다).
+ *   Itin.day(T, d, { now, links }) → 일정 자료 T 의 d 일차 타임라인 HTML (일정 탭 tc.js 가 쓴다).
  *     now: { d, min } 이면 지난 일정 · 지금 일정을 표시한다. links: 줄마다 구글맵(이동은 길 안내) 단추.
  *     일정 탭은 직원 · TC 만 본다(app.js tabsFor) — 고객용으로 줄을 거르는 일은 여기서 하지 않는다.
  *   Itin.check(T) → 저장하면 화면이 멈출 곳을 적은 글 목록 (비었으면 통과) — 관리자 › 일정 자료가 저장 전에 부른다.
  */
 window.Itin = (function () {
-  const { esc, icon, toMin, dayColor, KIND } = Shell;
+  const { esc, icon, toMin, dayColor, KIND, kindOf, kindClass } = Shell;
 
-  function dayHead(d) {
-    const c = dayColor(d), info = TRIP.days[d - 1];
+  function dayHead(T, d) {
+    const c = dayColor(d, T.dayPalette), info = T.days[d - 1];
     return `<div class="day-head"><span class="day-dot" style="background:${c.fill};color:${c.ink}">${d}</span>
-      <div><b>${d}일차 · ${TRIP.dateLabels[d - 1]}</b><div class="muted" style="font-size:13px">${esc(info.summary)}</div></div></div>`;
+      <div><b>${d}일차 · ${esc(T.dateLabels[d - 1])}</b><div class="muted" style="font-size:13px">${esc(info.summary)}</div></div></div>`;
   }
 
-  function mealsLine(d) {
-    const info = TRIP.days[d - 1];
-    const hotel = info.hotel ? TRIP.places[info.hotel] : null;
+  function mealsLine(T, d) {
+    const info = T.days[d - 1];
+    const hotel = info.hotel ? T.places[info.hotel] : null;
     return `<div class="muted" style="font-size:13px;margin:6px 0 0 4px;display:flex;flex-wrap:wrap;gap:4px 14px">
       <span>${icon("utensils", "ic-14")} 조 ${esc(info.meals[0])} · 중 ${esc(info.meals[1])} · 석 ${esc(info.meals[2])}</span>
       <span>${icon("bed", "ic-14")} ${hotel ? esc(Shell.placeName(hotel)) : "귀국"}</span></div>`;
   }
 
-  function day(d, o) {
+  function day(T, d, o) {
     o = o || {};
-    const its = TRIP.items.filter(it => it.d === d);
+    const its = T.items.filter(it => it.d === d);
     const rows = its.map(it => {
-      const k = KIND[it.kind];
-      let cls = "kind-" + it.kind;
+      const k = kindOf(it.kind);
+      let cls = kindClass(it.kind);
       if (o.now && o.now.d === d) {
         if (toMin(it.e) <= o.now.min) cls += " past";
         else if (toMin(it.s) <= o.now.min) cls += " now";
       } else if (o.now && o.now.d > d) cls += " past";
       const extra = [];
       // 소요 시간(min)을 안 적은 이동도 있다 — 없으면 거리만
-      if (it.kind === "move" && it.km) extra.push(`약 ${it.km}km${typeof it.min === "number" ? " · " + Shell.dur(it.min) : ""}${it.via ? " · " + Shell.placeName(TRIP.places[it.via]) + " 경유" : ""}`);
-      const pl = it.place ? TRIP.places[it.place] : null;
+      if (it.kind === "move" && it.km) extra.push(`약 ${it.km}km${typeof it.min === "number" ? " · " + Shell.dur(it.min) : ""}${it.via ? " · " + Shell.placeName(T.places[it.via]) + " 경유" : ""}`);
+      const pl = it.place ? T.places[it.place] : null;
       // 들르는 곳의 상호 (기본 일본어 — 설정 「상호 표기」)
       if (pl && it.kind !== "move" && !pl.offmap) { const n = Shell.placeName(pl); if (n && n !== it.title) extra.push(n); }
       if (pl && pl.tbd) extra.push(pl.tbd);
@@ -44,17 +44,17 @@ window.Itin = (function () {
       // TC: 장소마다 구글맵 (이동은 길 안내)
       let link = "";
       if (o.links) {
-        const tgt = it.kind === "move" ? TRIP.places[it.to] : pl;
+        const tgt = it.kind === "move" ? T.places[it.to] : pl;
         if (tgt && !tgt.offmap) link = `<a class="tl-link" target="_blank" rel="noopener" href="${it.kind === "move" ? Shell.dirLink(tgt) : Shell.mapsLink(tgt)}" title="구글맵">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")}${it.kind === "move" ? "길안내" : "지도"}</a>`;
       }
-      return `<li class="${cls}" data-item="${TRIP.items.indexOf(it)}">
-        <span class="time ${it.kind === "move" || it.kind === "flight" ? "span" : ""}"><span class="ts">${it.s}</span><span class="sep">–</span><span class="te">${it.e}</span></span>
-        <span class="pip" style="border-color:${dayColor(d).mid}"></span>
+      return `<li class="${cls}" data-item="${T.items.indexOf(it)}">
+        <span class="time ${it.kind === "move" || it.kind === "flight" ? "span" : ""}"><span class="ts">${esc(it.s)}</span><span class="sep">–</span><span class="te">${esc(it.e)}</span></span>
+        <span class="pip" style="border-color:${dayColor(d, T.dayPalette).mid}"></span>
         <span class="what"><span class="t${Shell.ck(it.title)}">${icon(k[0], "ic-14")} ${esc(it.title)}</span>
 
           ${extra.length ? `<div class="n${Shell.ck(extra.join(" · "))}">${extra.map(esc).join(" · ")}</div>` : ""}</span>${link}</li>`;
     }).join("");
-    return `<section data-day="${d}">${dayHead(d)}<ul class="tl">${rows}</ul>${mealsLine(d)}</section>`;
+    return `<section data-day="${d}">${dayHead(T, d)}<ul class="tl">${rows}</ul>${mealsLine(T, d)}</section>`;
   }
 
   /* ---------- 저장 전 검사 ----------

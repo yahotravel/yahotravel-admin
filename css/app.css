@@ -1,5 +1,9 @@
 /* css/app.css — 야호트래블 행사 화면 시제품. WebApp Common GUI 「화면」 규칙(레일 60 · 패널 240 · 헤더 48 · 사다리꼴 탭 · 960px)을 따른다.
-   색 값은 쓰지 않고 tokens.css 의 역할 이름과 팔레트(--spN-*)만 쓴다. */
+   색 값은 쓰지 않고 tokens.css 의 역할 이름과 팔레트(--spN-*)만 쓴다.
+   화면 폭 기준은 다섯 값뿐이다 — 원본은 js/util.js 의 Shell.BP 이고, @media 조건에는 변수를 쓸 수 없어 여기에는 숫자를 그대로 적는다.
+     560 phone(휴대폰 한 줄 배치) · 600 mapNote(지도 출처 글 숨김 · 범례 접음) · 900 nowStack(지금 탭이 카드 위 · 지도 아래로)
+     960 drawer(레일 · 패널이 서랍으로) · 1100 mapStack(지도와 목록이 위아래로)
+     max-width 는 그 값, min-width 는 그 값 + 1 로 쓴다. 다른 값을 쓰면 배포 전 검사(node tools/version.mjs --check)에서 걸린다. */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -259,7 +263,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .map-card.full .map-body { height: 100vh; }
 .map-land { fill: var(--surface); stroke: none; }
 .map-land-edge { fill: none; stroke: var(--line); stroke-width: 1.2; stroke-linejoin: round; pointer-events: none; }
-/* 바다(물)는 옅은 하늘색 — 일정 지도(map.js) · 지도 보기(overview.js) 공통 */
+/* 바다(물)는 옅은 하늘색 — 일정 지도(map.js) · 지도 화면(mapview.js) 공통 */
 :root { --sea: #dcedf8; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sea: #16232d; } }
 :root[data-theme="dark"], :root[data-skin="dark"], :root[data-skin="navy"] { --sea: #16232d; }
@@ -389,7 +393,7 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .jp-map { position: relative; background: var(--sea); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; height: min(72vh, 640px); }
 @media (max-width: 1100px) { .jp-map { height: 420px; } }
 .jp-map svg { width: 100%; height: 100%; display: block; }
-/* 면은 테두리 없이, 경계선은 .jp-edge 한 겹으로 같은 굵기 · 같은 색 (overview.js drawAll · drawZoom) */
+/* 면은 테두리 없이, 경계선은 .jp-edge 한 겹으로 같은 굵기 · 같은 색 (mapview.js drawAll · drawZoom) */
 .jp-pref { fill: var(--surface); stroke: none; }
 .jp-muni { fill: var(--surface); stroke: none; }
 .jp-edge { fill: none; stroke: var(--muted); stroke-width: .7; stroke-linejoin: round; opacity: .55; pointer-events: none; }

@@ -5,27 +5,21 @@
  *     연월을 누르면 달 고르기 보드(연도 ‹ ›, 12개월, 이번 달로, 닫기), 거르기를 누르면 기간 · 성격 보드.
  *   본문: 일본 도도부현 지도(그달 행사가 많을수록 짙은 주황) + 그달 행사 목록, 아래에 올해 · 작년 1년 보기.
  *   자료: data/events-jp.js (tools/events-jp.mjs 로 만듦 — 지자체 오픈데이터 + 큰 행사 수작업 목록). 처음 열 때만 불러온다.
- *   같이 쓰는 것: 지도 투영 · 도도부현 이름 · 휴일 표시(overview.js), 경계선 · 점 덜기(map.js), 공통 도구(shell.js).
+ *   같이 쓰는 것: 전국 바탕 지도(mapview.js MapView.baseMap), 1년 보기 뼈대 · 공휴일 칸 글자(calendar.js CalendarView.yearFrame · holMark),
+ *     도도부현 한국어 이름(overview.js), 일본 지도 자료 받기(map.js TripMap.ready), 날짜 도우미 · 스크립트 받기 등 공통 도구(util.js), 알림 · 머리줄(shell.js).
  *   내보내는 것: EventsView.render(el, { ym }) — 화면을 떠날 때 부를 치우기 함수를 돌려준다.
  */
 window.EventsView = (function () {
-  const { esc, icon } = Shell;
-  const DAY = 86400000;
-  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const parse = s => new Date(s + "T00:00:00");
+  const { esc, icon, DAY_MS: DAY, isoDate: iso, parseDate: parse } = Shell;   // 날짜 도우미는 util.js 한 곳
   const LONG_DAYS = 14;   // 이보다 긴 행사(전시 · 캠페인)는 1년 보기에서 시작일에만 센다 — 칸이 온통 칠해지지 않게
   const LEVELS = 5;
 
+  // 행사 자료(data/events-jp.js)는 이 화면을 처음 열 때만 받는다.
+  // 못 받았으면 기억하지 않는다 — 다시 시도를 누르거나 이 화면을 다시 열면 새로 받는다
   let loading = null;
   function loadData() {
     if (window.JP_EVENTS) return Promise.resolve();
-    return loading || (loading = new Promise(res => {
-      const s = document.createElement("script"); s.src = `data/events-jp.js?v=${window.SiteVersion}`;
-      s.onload = res;
-      // 못 받았으면 기억하지 않는다 — 다시 시도를 누르거나 이 화면을 다시 열면 새로 받는다
-      s.onerror = () => { s.remove(); loading = null; res(); };
-      document.head.appendChild(s);
-    }));
+    return loading || (loading = Shell.loadScript(`data/events-jp.js?v=${window.SiteVersion}`).catch(() => { loading = null; }));
   }
 
   /* ---------- 행사 성격 · 기간 (거르기) ----------
@@ -133,10 +127,10 @@ window.EventsView = (function () {
     if (ctx.ym && /^\d{4}-\d{2}$/.test(ctx.ym)) ym = ctx.ym;
     if (!ym) ym = iso(now).slice(0, 7);
     el.innerHTML = `<div class="empty" style="margin:20px">행사 자료를 불러오는 중…</div>`;
-    await loadData();
+    await Promise.all([loadData(), TripMap.ready()]);   // 행사 자료와 일본 지도 자료(data/japan.js)를 같이 받는다
     if (!el.isConnected) return null;
-    if (!window.JP_EVENTS) {
-      el.innerHTML = `<div class="note-box warn" style="margin:20px">행사 자료를 불러오지 못했습니다 — 통신 상태를 확인한 뒤 다시 시도해 주세요.
+    if (!window.JP_EVENTS || !window.JAPAN_PREFS) {
+      el.innerHTML = `<div class="note-box warn" style="margin:20px">${window.JP_EVENTS ? "지도" : "행사"} 자료를 불러오지 못했습니다 — 통신 상태를 확인한 뒤 다시 시도해 주세요.
         <div style="margin-top:10px"><button class="btn sm" id="ev-retry">다시 시도</button></div></div>`;
       el.querySelector("#ev-retry").onclick = () => App.refresh();
       return null;
@@ -339,21 +333,12 @@ window.EventsView = (function () {
       <small>${esc(prefName(x.pref))}${pl(x) ? " · " + esc(pl(x)) : ""}${x.major ? "" : " · " + esc(srcName(x.src))}</small>${drawer}${srDrawer}</span></li>`;
   }
 
-  /* 지도: overview.js 일본 지도와 같은 투영 · 남쪽 섬 상자 */
+  /* 지도: 지도 화면과 같은 바탕 지도(MapView.baseMap — 같은 투영 · 남쪽 섬 상자 · 경계선 한 겹), 칠은 그달 행사 수 */
   function drawMap(box, cnt, max) {
     const W = box.clientWidth || 600, H = box.clientHeight || 600;
     if (box.dataset.size !== `${W}x${H}` || !box.querySelector("svg")) {
-      const { proj, MAIN, SOUTH } = Overview;
-      const P = proj(MAIN, { x: 10, y: 10, w: W - 20, h: H - 20 });
-      const ib = { x: W * 0.62, y: H * 0.74, w: W * 0.34, h: H * 0.22 };
-      const PS = proj(SOUTH, ib);
-      let out = `<rect x="${ib.x}" y="${ib.y}" width="${ib.w}" height="${ib.h}" class="jp-inset" rx="6"/>`;
-      Object.entries(window.JAPAN_PREFS).forEach(([code, pf]) => {
-        const d = pf.rings.map(r => TripMap.thinPath(r, r[0][1] < 30 ? PS : P, true)).join("");
-        out += `<path class="jp-pref ev-pref" data-pref="${code}" d="${d}"><title></title></path>`;
-      });
-      out += `<path class="jp-edge" d="${TripMap.uniqueEdges(Overview.allPrefRings()).map(l => TripMap.thinPath(l, l[0][1] < 30 ? PS : P, false)).join("")}"/>`;
-      box.innerHTML = `<div class="jp-title">일본 전체 · 도도부현별 행사 수</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="도도부현별 행사 수 지도">${out}</svg>
+      const m = MapView.baseMap(W, H, (code, pf, d) => `<path class="jp-pref ev-pref" data-pref="${code}" d="${d}"><title></title></path>`);
+      box.innerHTML = `<div class="jp-title">일본 전체 · 도도부현별 행사 수</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="도도부현별 행사 수 지도">${m.svg}</svg>
         <div class="ev-legend" aria-hidden="true">적음${[1, 2, 3, 4, 5].map(l => `<i class="ev-sw l${l}"></i>`).join("")}많음</div>`;
       box.dataset.size = `${W}x${H}`;
     }
@@ -364,7 +349,7 @@ window.EventsView = (function () {
     });
   }
 
-  /* 1년 보기 — overview.js yearGrid 와 같은 칸(열 = 주, 행 = 요일), 칠은 그날 행사 수 */
+  /* 1년 보기 — 달력(calendar.js)과 같은 뼈대(열 = 주, 행 = 요일 — CalendarView.yearFrame), 칠은 그날 행사 수 */
   /* 1년 보기 두 장: 보고 있는 달의 해(위)와 그다음 해(아래). 앞뒤 달로 해가 바뀌면 두 장도 따라 옮긴다
    * (2026년 보기 → 2026 · 2027, 2027년으로 넘어가면 → 2027 · 2028). force = 거르기 · 언어가 바뀌어 다시 그릴 때 */
   function drawYears(el, force) {
@@ -375,7 +360,7 @@ window.EventsView = (function () {
   }
   /* 좁은 화면(560px 이하): 한 줄에 53주를 넣으면 칸이 4px 남짓이라 반년씩 두 줄(1~6월 · 7~12월)로 나누고
    * 요일 글자(월 · 수 · 금)를 빼고, 월 글자는 숫자만. 화면 폭이 바뀌면 render의 matchMedia가 다시 그린다 */
-  const NARROW = window.matchMedia("(max-width: 560px)");
+  const NARROW = Shell.mq("phone");   // 560px — 화면 폭 기준은 util.js 의 Shell.BP 한 곳
   function eventGrid(days, y) {
     let max = 0, active = 0;
     for (const [k, l] of days) if (k.startsWith(`${y}-`)) { max = Math.max(max, l.length); active++; }
@@ -387,30 +372,19 @@ window.EventsView = (function () {
         ${grids}
       </section>`;
   }
-  // m0월 ~ m1월(0부터) 한 덩어리: 열 = 주(일요일 시작), 행 = 요일
+  // m0월 ~ m1월(0부터) 한 덩어리 — 칸을 놓는 뼈대는 달력과 같은 것(CalendarView.yearFrame), 여기서는 칸 하나와 월 글자만 만든다
   function yearBlock(days, y, m0, m1, max, narrow) {
-    const first = new Date(y, m0, 1), last = new Date(y, m1 + 1, 0), start = new Date(y, m0, 1 - first.getDay());
-    const weeks = Math.ceil((Math.round((last - start) / DAY) + 1) / 7);
-    const c0 = narrow ? 1 : 2;   // 넓은 화면은 첫 열에 요일 글자
     const tIso = iso(new Date());
-    let cells = "", months = "";
-    for (let w = 0; w < weeks; w++) for (let r = 0; r < 7; r++) {
-      const d = new Date(start.getTime() + (w * 7 + r) * DAY), k = iso(d);
-      const pos = `grid-column:${w + c0};grid-row:${r + 2}`;
-      if (d < first || d > last) { cells += `<i class="yg-c out" style="${pos}"></i>`; continue; }
+    return CalendarView.yearFrame(y, m0, m1, !narrow, (d, k, pos) => {   // 넓은 화면만 첫 열에 요일 글자
       const l = days.get(k) || [], big = l.some(x => x.major);
       // 일본 공휴일(data/holidays-jp.js): 달력 보기와 같은 칸 글자(이름 첫 글자) + 파란 테두리
       const jh = (window.JP_HOLIDAYS || {})[k];
       const tip = `${k}${jh ? " · 일본 " + jh : ""} · 행사 ${l.length}건${big ? " (큰 행사 " + l.filter(x => x.major).map(nm).join(", ") + ")" : ""}`;
-      cells += `<i class="yg-c ev-c l${level(l.length, max)} ${big ? "big" : ""} ${jh ? "jph" : ""} ${k === tIso ? "today" : ""}" ${l.length || jh ? `data-day="${k}"` : ""} style="${pos}" title="${esc(tip)}">${jh ? `<span class="mk">${esc(Overview.holMark(jh))}</span>` : ""}</i>`;
-    }
-    for (let mm = m0; mm <= m1; mm++) {
-      const w = Math.floor(Math.round((new Date(y, mm, 1) - start) / DAY) / 7);
+      return `<i class="yg-c ev-c l${level(l.length, max)} ${big ? "big" : ""} ${jh ? "jph" : ""} ${k === tIso ? "today" : ""}" ${l.length || jh ? `data-day="${k}"` : ""} style="${pos}" title="${esc(tip)}">${jh ? `<span class="mk">${esc(CalendarView.holMark(jh))}</span>` : ""}</i>`;
+    }, (mm, pos) => {
       const key = `${y}-${String(mm + 1).padStart(2, "0")}`;
-      months += `<a class="yg-m ev-m ${key === ym ? "on" : ""}" data-ym="${key}" href="javascript:void 0" style="grid-column:${w + c0} / span 4" title="${y}년 ${mm + 1}월">${narrow ? mm + 1 : `${mm + 1}월`}</a>`;
-    }
-    const dow = narrow ? "" : ["", "월", "", "수", "", "금", ""].map((t, r) => `<span class="yg-d" style="grid-row:${r + 2}">${t}</span>`).join("");
-    return `<div class="yg-grid" style="grid-template-columns:${narrow ? "" : "22px "}repeat(${weeks}, 1fr)">${months}${dow}${cells}</div>`;
+      return `<a class="yg-m ev-m ${key === ym ? "on" : ""}" data-ym="${key}" href="javascript:void 0" style="${pos}" title="${y}년 ${mm + 1}월">${narrow ? mm + 1 : `${mm + 1}월`}</a>`;
+    });
   }
   function dayNote(k, list) {
     const d = parse(k), out = [`${+k.slice(5, 7)}월 ${+k.slice(8)}일(${"일월화수목금토"[d.getDay()]}) · 행사 ${list.length}건`];

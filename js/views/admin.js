@@ -3,11 +3,39 @@
  * @description 관리자 화면 (admin · staff). 비용 정보와 서류가 있는 화면이라 넓은 화면을 기준으로 만든다.
  *   하위 화면: 요약 | 비용 | 명단 | 입금 | 서류 | 일정 자료   (발행 서류 한 장은 docs.js — #/plans/<id>/admin/doc/<종류>)
  *   일정 자료는 저장 전에 Itin.check(itinerary.js)로 화면이 멈출 모양을 걸러 낸다. 계산(calc · priceText)은 docs.js 도 같이 쓴다.
+ *   저장소 파일(plan-files): 목록에서 지우거나 새 파일로 바꾸면 DB 저장이 끝난 뒤 옛 파일을 저장소에서도 지운다(saveList · 비용 「저장」).
+ *     저장이 실패하면 방금 올린 파일을 도로 지운다. 「일정 자료」 글상자(JSON)로 목록을 고친 것은 파일을 지우지 않는다 — 통째로 붙여 넣는 도구라 되돌릴 수 없는 삭제를 걸지 않는다.
  */
 window.AdminView = (function () {
-  const { esc, icon, won, yen, num, fmtDate, STATUS, planColor } = Shell;
+  const { esc, icon, won, yen, num, fmtDate, STATUS, pick, planColor } = Shell;
   const SUBS = [["summary", "home", "요약"], ["budget", "wallet", "비용"], ["members", "users", "명단"], ["payments", "check", "입금"], ["docs", "file-text", "서류"], ["data", "edit", "일정 자료"]];
   const ST = { receipt: ["결제 완료", "p3"], booked: ["예약 · 현장 결제", "p1"], onsite: ["현장 정산 예정", ""], unverified: ["증빙 없음", "p5"] };
+  // 비용 항목 상태 배지 — 표에 없는 상태는 저장된 글자를 그대로(이스케이프해서) 보여 준다
+  const stBadge = k => { const st = pick(ST, k, null); return `<span class="badge ${st ? st[1] : ""}">${st ? st[0] : esc(k)}</span>`; };
+
+  /* ---------- 저장소 파일 뒷정리 ---------- */
+  const MAX_FILE = 10 * 1024 * 1024;   // 저장소(plan-files) 한도와 같다
+  // 이 플랜 폴더에 있는 파일만 센다 — 다른 플랜 자료를 옮겨 붙인 경로는 건드리지 않는다
+  const ownFiles = (plan, paths) => [...new Set(paths.filter(p => typeof p === "string" && p.startsWith(plan.id + "/")))];
+  const finFiles = (plan, items) => ownFiles(plan, (items || []).map(it => it && it.file_path));
+  const itinFiles = (plan, T) => ownFiles(plan, ["docs", "proofs", "promo"].flatMap(k => ((T || {})[k] || []).map(x => x && x.file)));
+  // 저장소에서 파일을 지우고, 지우지 못한 개수를 돌려준다(0 = 모두 지움). 뒷정리라 실패해도 앞의 저장 결과는 그대로다
+  async function dropFiles(paths) {
+    if (!paths.length) return 0;
+    try { return Math.max(0, paths.length - await Store.removeFiles(paths)); } catch (e) { return paths.length; }
+  }
+  const savedText = left => left ? `저장했습니다 — 다만 더 쓰지 않는 파일 ${left}개는 저장소에서 지우지 못했습니다` : "저장했습니다";
+  // 일정 자료의 목록 하나(key: docs · proofs · promo)를 바꿔 저장하고, 그 결과 어디에도 걸리지 않게 된 파일을 저장소에서 지운다.
+  //   fresh: 이번에 새로 올린 파일 — 저장이 실패하면 도로 지운다(그냥 두면 목록에 없는 파일이 저장소에 남는다).
+  //   돌려주는 것: 지우지 못한 파일 수
+  async function saveList(plan, key, list, fresh) {
+    const before = itinFiles(plan, plan.itinerary);
+    try {
+      Object.assign(plan, await Store.savePlan(plan.id, { itinerary: Object.assign({}, plan.itinerary, { [key]: list }) }, plan.updated_at));   // 읽은 뒤 남이 고쳤으면 저장하지 않는다 (store.js savePlan)
+    } catch (e) { if (fresh) await dropFiles([fresh]); throw e; }
+    const after = itinFiles(plan, plan.itinerary);
+    return dropFiles(before.filter(p => !after.includes(p)));
+  }
 
   function subnav(plan, cur) {
     return `<nav class="subnav">${SUBS.map(([id, ic, l]) => `<a href="#/plans/${plan.id}/admin/${id}" class="${id === cur ? "on" : ""}">${icon(ic, "ic-14")}${l}</a>`).join("")}</nav>`;
@@ -28,7 +56,7 @@ window.AdminView = (function () {
     return { fx, rows, revenue, estCost, foreCost, estProfit: revenue - estCost, foreProfit: revenue - foreCost };
   }
   function priceText(plan, fin) {
-    return (fin.tiers || []).length ? fin.tiers.map(t => `${esc(t.label)} ${won(t.price)} × ${t.pax}명`).join(" + ") : `${won(fin.price_per_person)} × ${plan.pax}명`;
+    return (fin.tiers || []).length ? fin.tiers.map(t => `${esc(t.label)} ${won(t.price)} × ${esc(t.pax)}명`).join(" + ") : `${won(fin.price_per_person)} × ${esc(plan.pax)}명`;
   }
 
   async function render(el, plan, sub, rest) {
@@ -61,21 +89,21 @@ window.AdminView = (function () {
         <div class="card kpi"><div class="label">판매 총액</div><div class="value">${won(C.revenue)}</div><div class="note">${priceText(plan, fin)}</div></div>
         <div class="card kpi"><div class="label">원가 (실제 · 예측)</div><div class="value">${won(C.foreCost)}</div><div class="note">견적 ${won(C.estCost)} · 100엔 = ${num(C.fx * 100)}원</div></div>
         <div class="card kpi"><div class="label">예상 수익</div><div class="value">${won(C.foreProfit)}</div><div class="note">${C.revenue ? (C.foreProfit / C.revenue * 100).toFixed(1) : 0}% · 견적 ${won(C.estProfit)}</div></div>
-        <div class="card kpi"><div class="label">입금</div><div class="value">${won(paid)}</div><div class="note">미수 ${won(C.revenue - paid)} · 명단 ${mem.length}/${plan.pax}명</div></div>
+        <div class="card kpi"><div class="label">입금</div><div class="value">${won(paid)}</div><div class="note">미수 ${won(C.revenue - paid)} · 명단 ${mem.length}/${esc(plan.pax)}명</div></div>
       </div>
       <h2>출발 전 확인 필요</h2>
-      ${(T.checks || []).map(c => `<div class="note-box ${c.level}">${c.level === "warn" ? icon("alert", "ic-14") + " " : ""}${esc(c.text)}</div>`).join("") || '<div class="muted">없음</div>'}
+      ${(T.checks || []).map(c => `<div class="note-box ${c.level === "warn" ? "warn" : ""}">${c.level === "warn" ? icon("alert", "ic-14") + " " : ""}${esc(c.text)}</div>`).join("") || '<div class="muted">없음</div>'}
       <div class="grid g2" style="margin-top:18px">
         <div class="card"><h3>${icon("link", "ic-14")} 고객 공유 링크</h3>
           <p class="muted" style="font-size:13px;margin:0 0 8px">로그인 없이 이 주소로 고객 화면만 열립니다. 원가 · 명단 · TC 연락처는 보이지 않습니다.</p>
           <div class="row-actions">
             <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="share-on" ${plan.share_enabled ? "checked" : ""}> 공유 켜기</label>
             <button class="btn sm" id="share-copy" ${plan.share_enabled ? "" : "disabled"}>${icon("copy", "ic-14")} 주소 복사</button>
-            <a class="btn sm" href="${shareUrl}" target="_blank" rel="noopener">${icon("external", "ic-14")} 열어 보기</a>
+            <a class="btn sm" href="${esc(shareUrl)}" target="_blank" rel="noopener">${icon("external", "ic-14")} 열어 보기</a>
             <button class="btn sm danger" id="share-rotate" title="예전 주소는 더 이상 열리지 않습니다">새 주소로 바꾸기</button></div></div>
         <div class="card"><h3>${icon("users", "ic-14")} TC 배정</h3>
           <p class="muted" style="font-size:13px;margin:0 0 8px">배정된 TC만 이 플랜의 TC · 고객 화면과 고객 명단(여권 제외)을 봅니다.</p>
-          ${tcs.length ? tcs.map(s => `<label style="display:flex;gap:8px;align-items:center;font-size:14px;padding:3px 0"><input type="checkbox" data-assign="${s.id}" ${assigned.includes(s.id) ? "checked" : ""}> ${esc(s.display_name)} <span class="badge">${s.role}</span></label>`).join("") : '<div class="muted" style="font-size:13px">직원 목록을 볼 수 없습니다</div>'}
+          ${tcs.length ? tcs.map(s => `<label style="display:flex;gap:8px;align-items:center;font-size:14px;padding:3px 0"><input type="checkbox" data-assign="${esc(s.id)}" ${assigned.includes(s.id) ? "checked" : ""}> ${esc(s.display_name)} <span class="badge">${esc(s.role)}</span></label>`).join("") : '<div class="muted" style="font-size:13px">직원 목록을 볼 수 없습니다</div>'}
         </div>
       </div>
       <h2>플랜 정보</h2>
@@ -85,7 +113,7 @@ window.AdminView = (function () {
         ${Store.hasSummaryCols ? `<label>대표자 (보이는 그대로)<input class="inp" name="leader_name" value="${esc(plan.leader_name || "")}" maxlength="50" placeholder="예: 홍길동님 · ○○회 1팀 (비우면 단체명)"></label>
         <label>테마<input class="inp" name="theme" value="${esc(plan.theme || "")}" maxlength="120" placeholder="예: 가족여행 · 온천여행 · 사물놀이 공연"></label>
         <label class="full">위치<input class="inp" name="area_label" value="${esc(plan.area_label || "")}" maxlength="120" placeholder="예: 오사카 · 교토 · USJ (비우면 방문 도도부현 이름)"></label>` : ""}
-        <label>인원<input class="inp" type="number" name="pax" value="${plan.pax}" min="0"></label>
+        <label>인원<input class="inp" type="number" name="pax" value="${esc(plan.pax)}" min="0"></label>
         <label>상태<select class="inp" name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${plan.status === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
         <label>색<select class="inp" name="color">${[1, 2, 3, 4, 5].map(c => `<option value="${c}" ${plan.color === c ? "selected" : ""}>색 ${c}</option>`).join("")}</select></label>
         <label>방문 도도부현 코드<input class="inp" name="pref_codes" value="${esc((plan.pref_codes || []).join(","))}" placeholder="01,13"></label>
@@ -118,29 +146,36 @@ window.AdminView = (function () {
     };
   }
 
-  /* ---------- 비용 ---------- */
+  /* ---------- 비용 ----------
+   * 화면 사본(fin)을 고치다가 「저장」에서 한 번에 보낸다. 증빙 파일도 그때 올린다 —
+   *   「적용」에서 바로 올리면 저장하지 않고 화면을 떠났을 때 어디에도 걸리지 않은 파일이 저장소에 남는다.
+   * 저장이 끝나면 더 쓰지 않는 파일(지운 항목 · 바꿔 올린 옛 파일)을 저장소에서 지우고, 저장이 실패하면 이번에 올린 파일을 도로 지운다. */
   async function budget(box, plan) {
-    const fin = await Store.getFinance(plan.id);
+    // 화면 사본 — 「저장」 전에는 원본을 건드리지 않는다 (데모는 Store 가 가진 자료를 그대로 돌려주므로 베껴 쓴다)
+    const fin = JSON.parse(JSON.stringify(await Store.getFinance(plan.id)));
+    fin.items = fin.items || [];
+    let kept = finFiles(plan, fin.items);   // 마지막으로 저장된 상태에 걸려 있는 증빙 파일
+    let saveErr = "";                        // 저장 실패 안내 — 알림이 사라진 뒤에도 표 위에 남긴다 (충돌이면 새로 고쳐야 한다)
     const draw = () => {
       const C = calc(plan, fin);
       const cats = [...new Set(C.rows.map(r => r.cat))];
       box.innerHTML = `
         <div class="spread" style="margin-bottom:10px"><div class="row-actions">
-          <label class="muted" style="font-size:13px">환율 (원/1엔) <input class="inp" id="fx" type="number" step="0.01" value="${fin.fx}" style="width:90px"></label>
-          ${(fin.tiers || []).length ? fin.tiers.map((t, i) => `<label class="muted" style="font-size:13px">${esc(t.label)} 1인 <input class="inp" data-tier="${i}" type="number" step="1000" value="${t.price}" style="width:120px"> × ${t.pax}명</label>`).join("")
-            : `<label class="muted" style="font-size:13px">1인 판매가 <input class="inp" id="price" type="number" step="1000" value="${fin.price_per_person}" style="width:130px"></label>`}</div>
-          <div class="row-actions"><button class="btn" id="add">${icon("plus", "ic-14")} 항목</button><button class="btn primary" id="save">저장</button></div></div>
+          <label class="muted" style="font-size:13px">환율 (원/1엔) <input class="inp" id="fx" type="number" step="0.01" value="${esc(fin.fx)}" style="width:90px"></label>
+          ${(fin.tiers || []).length ? fin.tiers.map((t, i) => `<label class="muted" style="font-size:13px">${esc(t.label)} 1인 <input class="inp" data-tier="${i}" type="number" step="1000" value="${esc(t.price)}" style="width:120px"> × ${esc(t.pax)}명</label>`).join("")
+            : `<label class="muted" style="font-size:13px">1인 판매가 <input class="inp" id="price" type="number" step="1000" value="${esc(fin.price_per_person)}" style="width:130px"></label>`}</div>
+          <div class="row-actions"><button class="btn" id="add">${icon("plus", "ic-14")} 항목</button><button class="btn primary" id="save">저장</button></div></div>${saveErr ? `<div class="note-box warn">${icon("alert", "ic-14")} ${esc(saveErr)}</div>` : ""}
         <div class="tbl-wrap"><table class="tbl">
           <thead><tr><th>항목</th><th>상태</th><th class="num">견적</th><th class="num">실제 · 예약</th><th class="num">원화 (예측)</th><th class="num">차이</th><th>업체 · 인보이스 · 증빙</th><th></th></tr></thead>
           <tbody>${cats.map(cat => `<tr class="cat"><td colspan="8">${esc(cat)}</td></tr>` + C.rows.map((r, i) => r.cat !== cat ? "" : `<tr>
             <td>${esc(r.name)}<div class="small">${esc(r.basis || "")}</div></td>
-            <td><span class="badge ${(ST[r.status] || ["", ""])[1]}">${(ST[r.status] || [r.status])[0]}</span></td>
+            <td>${stBadge(r.status)}</td>
             <td class="num">${r.cur === "JPY" ? yen(r.est) : won(r.est)}</td>
             <td class="num">${r.act == null ? '<span class="muted">—</span>' : r.cur === "JPY" ? yen(r.act) : won(r.act)}</td>
             <td class="num">${won(r.foreW)}</td>
             <td class="num ${r.actW == null ? "" : r.actW < r.estW ? "down" : r.actW > r.estW ? "up" : ""}">${r.actW == null ? "" : (r.actW - r.estW > 0 ? "+" : "") + num(r.actW - r.estW)}</td>
             <td class="small">${esc([r.vendor, r.invoice_no, r.paid_on ? "결제 " + r.paid_on : "", r.evidence].filter(Boolean).join(" · "))}
-              ${r.file_path ? `<a href="#" data-file="${esc(r.file_path)}">${icon("file-text", "ic-14")} 증빙</a>` : ""}</td>
+              ${r._file ? `<span class="badge p1" title="위 「저장」을 누르면 올라갑니다">올릴 파일 · ${esc(r._file.name)}</span>` : r.file_path ? `<a href="#" data-file="${esc(r.file_path)}">${icon("file-text", "ic-14")} 증빙</a>` : ""}</td>
             <td><button class="btn sm" data-edit="${C.rows.indexOf(r)}">${icon("edit", "ic-14")}</button></td></tr>`).join("")).join("")}
             <tr class="sum"><td colspan="2">합계</td><td class="num">${won(C.estCost)}</td><td></td><td class="num">${won(C.foreCost)}</td><td class="num">${num(C.foreCost - C.estCost)}</td><td colspan="2"></td></tr>
             <tr><td colspan="4">판매 ${priceText(plan, fin)}</td><td class="num"><b>${won(C.revenue)}</b></td><td colspan="3"></td></tr>
@@ -150,73 +185,102 @@ window.AdminView = (function () {
       box.querySelector("#fx").onchange = e => { fin.fx = +e.target.value || fin.fx; draw(); };
       const pr = box.querySelector("#price"); if (pr) pr.onchange = e => { fin.price_per_person = +e.target.value || 0; draw(); };
       box.querySelectorAll("[data-tier]").forEach(inp => inp.onchange = e => { fin.tiers[+inp.dataset.tier].price = +e.target.value || 0; draw(); });
-      box.querySelector("#save").onclick = async () => { try { await Store.saveFinance(plan.id, fin); Shell.toast("저장했습니다"); } catch (err) { Shell.toast(err.message); } };
+      box.querySelector("#save").onclick = save;
       box.querySelector("#add").onclick = () => editItem(-1);
       box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editItem(+b.dataset.edit));
       box.querySelectorAll("[data-file]").forEach(a => a.onclick = async e => { e.preventDefault(); try { const u = await Store.fileUrl(a.dataset.file); if (u) window.open(u, "_blank", "noopener"); } catch (err) { Shell.toast(err.message); } });
     };
+    async function save() {
+      // 저장이 끝날 때까지 이 화면의 단추 · 입력을 잠근다 — 두 번 보내거나, 보내는 사이 고친 것이 돌려받은 값에 덮이지 않게
+      box.querySelectorAll("button, input").forEach(x => { x.disabled = true; });
+      const fresh = [];   // 이번에 새로 올린 파일 — 저장이 실패하면 도로 지운다
+      try {
+        const items = [];
+        for (const it of fin.items) {
+          const { _file, ...row } = it;   // _file: 「적용」에서 골라 둔 파일 (아직 올리지 않음)
+          if (_file) { row.file_path = await Store.uploadFile(plan.id, _file); fresh.push(row.file_path); }
+          items.push(row);
+        }
+        const saved = await Store.saveFinance(plan.id, Object.assign({}, fin, { items }));
+        Object.assign(fin, JSON.parse(JSON.stringify(saved))); fin.items = fin.items || [];   // 돌려받은 줄(새 updated_at 포함)로 화면 사본을 맞춘다
+        const now = finFiles(plan, fin.items), stale = kept.filter(p => !now.includes(p));
+        kept = now; saveErr = "";
+        Shell.toast(savedText(await dropFiles(stale)));
+      } catch (err) {
+        await dropFiles(fresh);   // 골라 둔 파일(_file)은 항목에 그대로 남아 있어, 다시 「저장」하면 다시 올린다
+        saveErr = err.message; Shell.toast(err.message);
+      }
+      draw();
+    }
     function editItem(i) {
       const it = i >= 0 ? fin.items[i] : { cat: "기타", name: "", cur: "KRW", est: 0, act: null, status: "unverified" };
+      const has = it._file ? `올릴 파일: ${it._file.name}` : it.file_path ? "올려 둔 파일 있음" : "";
       const m = Shell.modal(`<h3>${i >= 0 ? "비용 항목 고치기" : "비용 항목 추가"}</h3><form class="form" id="it">
         <label>분류<input class="inp" name="cat" value="${esc(it.cat)}"></label>
         <label>통화<select class="inp" name="cur"><option ${it.cur === "KRW" ? "selected" : ""}>KRW</option><option ${it.cur === "JPY" ? "selected" : ""}>JPY</option></select></label>
         <label class="full">항목<input class="inp" name="name" value="${esc(it.name)}" required></label>
-        <label>견적<input class="inp" type="number" name="est" value="${it.est ?? ""}"></label>
-        <label>실제 · 예약 (없으면 비움)<input class="inp" type="number" name="act" value="${it.act ?? ""}"></label>
+        <label>견적<input class="inp" type="number" name="est" value="${esc(it.est ?? "")}"></label>
+        <label>실제 · 예약 (없으면 비움)<input class="inp" type="number" name="act" value="${esc(it.act ?? "")}"></label>
         <label>상태<select class="inp" name="status">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${it.status === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
         <label>업체<input class="inp" name="vendor" value="${esc(it.vendor || "")}"></label>
         <label>인보이스 번호<input class="inp" name="invoice_no" value="${esc(it.invoice_no || "")}"></label>
-        <label>결제일<input class="inp" type="date" name="paid_on" value="${it.paid_on || ""}"></label>
+        <label>결제일<input class="inp" type="date" name="paid_on" value="${esc(it.paid_on || "")}"></label>
         <label class="full">근거 · 메모<input class="inp" name="basis" value="${esc(it.basis || "")}"></label>
-        <label class="full">증빙 파일 (PDF · 사진, 10MB까지)<input class="inp" type="file" name="file" accept=".pdf,image/*"></label>
+        <label class="full">증빙 파일 (PDF · 사진, 10MB까지)${has ? ` — ${esc(has)} · 새 파일을 고르면 저장할 때 지금 파일은 지워집니다` : ""}<input class="inp" type="file" name="file" accept=".pdf,image/*"></label>
         <div class="full row-actions"><button class="btn primary">적용</button>${i >= 0 ? '<button type="button" class="btn danger" id="del">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
-          <span class="muted" style="font-size:12px">적용 후 위 「저장」을 눌러야 저장됩니다</span></div></form>`, true);
-      m.querySelector("#it").onsubmit = async e => {
+          <span class="muted" style="font-size:12px">적용 후 위 「저장」을 눌러야 저장됩니다 (파일도 그때 올라갑니다)</span></div></form>`, true);
+      m.querySelector("#it").onsubmit = e => {
         e.preventDefault();
         const f = new FormData(e.target), o = Object.fromEntries(f);
         const file = f.get("file");
         const next = { ...it, cat: o.cat, cur: o.cur, name: o.name, est: o.est === "" ? 0 : +o.est, act: o.act === "" ? null : +o.act, status: o.status, vendor: o.vendor, invoice_no: o.invoice_no, paid_on: o.paid_on || null, basis: o.basis };
         if (file && file.size) {
-          try { next.file_path = await Store.uploadFile(plan.id, file); } catch (err) { return Shell.toast(err.message); }
+          // 파일은 「저장」 때 올린다 — 여기서는 올릴 수 있는 파일인지만 먼저 본다
+          if (Store.mode === "demo") return Shell.toast("데모에서는 파일을 올릴 수 없습니다 — 로그인 후 사용하세요");
+          if (file.size > MAX_FILE) return Shell.toast("파일이 10MB 를 넘습니다 — 줄여서 다시 골라 주세요");
+          next._file = file;
         }
         if (i >= 0) fin.items[i] = next; else fin.items.push(next);
         Shell.closeModal(); draw();
       };
-      const del = m.querySelector("#del"); if (del) del.onclick = () => { fin.items.splice(i, 1); Shell.closeModal(); draw(); };
+      const del = m.querySelector("#del");
+      if (del) del.onclick = () => {
+        if (it.file_path && !confirm(`「${it.name}」 항목을 지울까요?\n올려 둔 증빙 파일도 「저장」할 때 저장소에서 지워집니다 — 되돌릴 수 없습니다.`)) return;
+        fin.items.splice(i, 1); Shell.closeModal(); draw();
+      };
     }
     draw();
   }
-
   /* ---------- 명단 ---------- */
   async function members(box, plan) {
     const list = await Store.members(plan.id);
     const sec = await Store.secrets(plan.id, list.map(m => m.id));
     box.innerHTML = `
-      <div class="spread" style="margin-bottom:10px"><div class="muted" style="font-size:13px">${list.length}/${plan.pax}명 · 여권번호는 관리자만 봅니다 (TC 화면에는 이름 · 전화 · 객실 · 식이만) · 로그인 이메일을 넣으면 그 고객은 본인 여행만 봅니다</div>
+      <div class="spread" style="margin-bottom:10px"><div class="muted" style="font-size:13px">${list.length}/${esc(plan.pax)}명 · 여권번호는 관리자만 봅니다 (TC 화면에는 이름 · 전화 · 객실 · 식이만) · 로그인 이메일을 넣으면 그 고객은 본인 여행만 봅니다</div>
         <div class="row-actions"><button class="btn" id="paste">${icon("upload", "ic-14")} 표에서 붙여넣기</button><button class="btn primary" id="add">${icon("plus", "ic-14")} 고객 추가</button></div></div>
       ${Store.mode === "demo" ? '<div class="note-box">데모 자료는 가짜 이름입니다. 로그인 후 실제 명단을 입력하세요.</div>' : ""}
       <div class="tbl-wrap"><table class="tbl people">
         <thead><tr><th>#</th><th>이름</th><th>영문 (여권)</th><th>성별</th><th>생년월일</th><th>전화</th><th>여권번호 · 만료</th><th>객실</th><th>식이 · 메모</th><th></th></tr></thead>
-        <tbody>${list.map(m => `<tr><td>${m.seq}</td><td class="nm">${esc(m.name_ko)}${m.is_leader ? ' <span class="badge p1">대표</span>' : ""}${m.email ? `<div class="small muted" title="고객 로그인 이메일">${esc(m.email)}</div>` : ""}</td><td>${esc(m.name_en || "")}</td>
-          <td>${m.gender === "M" ? "남" : m.gender === "F" ? "여" : ""}</td><td>${m.birth_date || ""}</td><td>${esc(m.phone || "")}</td>
-          <td>${sec[m.id] ? esc(sec[m.id].passport_no || "") + (sec[m.id].passport_expiry ? ` <span class="small">~${sec[m.id].passport_expiry}</span>` : "") : '<span class="muted">—</span>'}</td>
+        <tbody>${list.map(m => `<tr><td>${esc(m.seq)}</td><td class="nm">${esc(m.name_ko)}${m.is_leader ? ' <span class="badge p1">대표</span>' : ""}${m.email ? `<div class="small muted" title="고객 로그인 이메일">${esc(m.email)}</div>` : ""}</td><td>${esc(m.name_en || "")}</td>
+          <td>${m.gender === "M" ? "남" : m.gender === "F" ? "여" : ""}</td><td>${esc(m.birth_date || "")}</td><td>${esc(m.phone || "")}</td>
+          <td>${sec[m.id] ? esc(sec[m.id].passport_no || "") + (sec[m.id].passport_expiry ? ` <span class="small">~${esc(sec[m.id].passport_expiry)}</span>` : "") : '<span class="muted">—</span>'}</td>
           <td>${esc(m.room_label || "")}</td><td class="small">${esc([m.diet_note, m.note].filter(Boolean).join(" · "))}</td>
-          <td><button class="btn sm" data-edit="${m.id}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="10" class="muted">아직 명단이 없습니다</td></tr>`}</tbody></table></div>`;
+          <td><button class="btn sm" data-edit="${esc(m.id)}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="10" class="muted">아직 명단이 없습니다</td></tr>`}</tbody></table></div>`;
     const edit = m => {
       m = m || { seq: list.length + 1 };
       const s = sec[m.id] || {};
       const md = Shell.modal(`<h3>${m.id ? "고객 정보" : "고객 추가"}</h3><form class="form" id="mf">
-        <label>순번<input class="inp" type="number" name="seq" value="${m.seq || ""}"></label>
+        <label>순번<input class="inp" type="number" name="seq" value="${esc(m.seq || "")}"></label>
         <label>단체 대표 (총무)<select class="inp" name="is_leader"><option value="false">아니오</option><option value="true" ${m.is_leader ? "selected" : ""}>예</option></select></label>
         <label>이름<input class="inp" name="name_ko" value="${esc(m.name_ko || "")}" required maxlength="50"></label>
         <label class="full">로그인 이메일 (고객이 이 구글 계정으로 들어오면 이 여행만 보임)<input class="inp" type="email" name="email" value="${esc(m.email || "")}" placeholder="name@gmail.com" autocomplete="off"></label>
         <label>영문 (여권 표기)<input class="inp" name="name_en" value="${esc(m.name_en || "")}" style="text-transform:uppercase"></label>
         <label>성별<select class="inp" name="gender"><option value="">—</option><option value="F" ${m.gender === "F" ? "selected" : ""}>여</option><option value="M" ${m.gender === "M" ? "selected" : ""}>남</option></select></label>
-        <label>생년월일<input class="inp" type="date" name="birth_date" value="${m.birth_date || ""}"></label>
+        <label>생년월일<input class="inp" type="date" name="birth_date" value="${esc(m.birth_date || "")}"></label>
         <label>휴대폰<input class="inp" name="phone" value="${esc(m.phone || "")}" placeholder="010-0000-0000"></label>
         <label>객실 묶음<input class="inp" name="room_label" value="${esc(m.room_label || "")}" placeholder="A"></label>
         <label>여권번호 (관리자만)<input class="inp" name="passport_no" value="${esc(s.passport_no || "")}" style="text-transform:uppercase"></label>
-        <label>여권 만료일<input class="inp" type="date" name="passport_expiry" value="${s.passport_expiry || ""}"></label>
+        <label>여권 만료일<input class="inp" type="date" name="passport_expiry" value="${esc(s.passport_expiry || "")}"></label>
         <label class="full">국내 비상연락 (이름 · 관계 · 번호)<input class="inp" name="emergency_contact" value="${esc(m.emergency_contact || "")}"></label>
         <label class="full">알레르기 · 식이<input class="inp" name="diet_note" value="${esc(m.diet_note || "")}"></label>
         <label class="full">메모<input class="inp" name="note" value="${esc(m.note || "")}"></label>
@@ -280,15 +344,15 @@ window.AdminView = (function () {
         <div class="card kpi"><div class="label">미수</div><div class="value">${won(total - paid)}</div></div></div>
       <div class="spread" style="margin:16px 0 8px"><h2 style="margin:0">입금 기록</h2><button class="btn primary" id="add">${icon("plus", "ic-14")} 입금 기록</button></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>날짜</th><th>입금자</th><th>방법</th><th class="num">금액</th><th>메모</th><th>영수증</th><th></th></tr></thead>
-        <tbody>${pays.map(p => `<tr><td>${p.paid_on}</td><td>${esc(p.payer)}</td><td>${esc(p.method)}</td><td class="num">${won(p.amount)}</td><td class="small">${esc(p.note || "")}</td>
+        <tbody>${pays.map(p => `<tr><td>${esc(p.paid_on)}</td><td>${esc(p.payer)}</td><td>${esc(p.method)}</td><td class="num">${won(p.amount)}</td><td class="small">${esc(p.note || "")}</td>
           <td>${p.receipt_no ? `<a class="btn sm" href="#/plans/${plan.id}/admin/doc/receipt/${p.id}">${icon("printer", "ic-14")} ${esc(p.receipt_no)}</a>` : `<a class="btn sm" href="#/plans/${plan.id}/admin/doc/receipt/${p.id}">발행</a>`}</td>
-          <td><button class="btn sm" data-edit="${p.id}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">아직 입금 기록이 없습니다</td></tr>`}</tbody></table></div>`;
+          <td><button class="btn sm" data-edit="${esc(p.id)}">${icon("edit", "ic-14")}</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">아직 입금 기록이 없습니다</td></tr>`}</tbody></table></div>`;
     const edit = p => {
       p = p || { paid_on: Shell.todayIso(), method: "계좌이체" };   // 한국 날짜
       const md = Shell.modal(`<h3>입금 기록</h3><form class="form" id="pf">
         <label>입금자<input class="inp" name="payer" value="${esc(p.payer || "")}" required list="mlist"><datalist id="mlist">${mem.map(m => `<option value="${esc(m.name_ko)}">`).join("")}</datalist></label>
-        <label>금액 (환불은 음수)<input class="inp" type="number" name="amount" value="${p.amount || ""}" required></label>
-        <label>날짜<input class="inp" type="date" name="paid_on" value="${p.paid_on}" required></label>
+        <label>금액 (환불은 음수)<input class="inp" type="number" name="amount" value="${esc(p.amount || "")}" required></label>
+        <label>날짜<input class="inp" type="date" name="paid_on" value="${esc(p.paid_on)}" required></label>
         <label>방법<select class="inp" name="method">${["계좌이체", "카드", "현금"].map(x => `<option ${p.method === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <label class="full">메모 (계약금 · 잔금 등)<input class="inp" name="note" value="${esc(p.note || "")}"></label>
         <div class="full row-actions"><button class="btn primary">저장</button>${p.id ? '<button type="button" class="btn danger" id="del">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button></div></form>`);
@@ -325,7 +389,7 @@ window.AdminView = (function () {
         <span class="muted" style="font-size:12px">발행 ${issued.filter(x => x.kind === k).length}건</span></div></div>`).join("")}</div>
       <h2>발행 기록</h2>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>발행일</th><th>종류</th><th>번호</th><th>제목</th></tr></thead>
-        <tbody>${issued.map(x => `<tr><td>${x.issued_on}</td><td>${(Docs.KINDS.find(k => k[0] === x.kind) || [, , x.kind])[2]}</td><td style="font-family:var(--font-mono)">${esc(x.doc_no)}</td><td>${esc(x.title || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">아직 발행한 서류가 없습니다</td></tr>'}</tbody></table></div>`;
+        <tbody>${issued.map(x => `<tr><td>${esc(x.issued_on)}</td><td>${esc((Docs.KINDS.find(k => k[0] === x.kind) || [, , x.kind])[2])}</td><td style="font-family:var(--font-mono)">${esc(x.doc_no)}</td><td>${esc(x.title || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">아직 발행한 서류가 없습니다</td></tr>'}</tbody></table></div>`;
     if (box.querySelector('[href$="/doc/receipt"]')) box.querySelector('[href$="/doc/receipt"]').href = `#/plans/${plan.id}/admin/payments`;
     const editField = i => {
       const d = i == null ? { audience: "tc", lang: "ja" } : Object.assign({}, field[i]);
@@ -336,38 +400,41 @@ window.AdminView = (function () {
         <label>보여 줄 글의 언어<select class="inp" name="lang">${[["ja", "일본어"], ["en", "영어"], ["ko", "한국어"]].map(([v, l]) => `<option value="${v}" ${d.lang === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="full">보여 줄 글 (크게 표시)<textarea class="inp" name="body" rows="7">${esc(d.body || "")}</textarea></label>
         <label class="full">한국어 뜻 (작게 표시)<textarea class="inp" name="body_ko" rows="4">${esc(d.body_ko || "")}</textarea></label>
-        <label class="full">첨부 파일 (PDF · 사진, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)}` : ""}<input class="inp" type="file" name="upload" accept="application/pdf,image/*"></label>
+        <label class="full">첨부 파일 (PDF · 사진, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)} (새 파일을 고르면 지금 파일은 지워집니다)` : ""}<input class="inp" type="file" name="upload" accept="application/pdf,image/*"></label>
         <div class="full row-actions"><button class="btn primary">저장</button>${i != null ? '<button type="button" class="btn danger" id="fdel">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
           <span class="muted" id="fmsg" style="font-size:13px"></span></div></form>`, true);
-      const save = async list => {
-        const it = Object.assign({}, plan.itinerary, { docs: list });
-        Object.assign(plan, await Store.savePlan(plan.id, { itinerary: it }, plan.updated_at));   // 읽은 뒤 남이 고쳤으면 저장하지 않는다 (store.js savePlan)
-      };
+      const msg = md.querySelector("#fmsg");
+      let busy = false;   // 올리고 저장하는 사이 또 누르면 같은 파일이 두 번 올라간다
       md.querySelector("#ff").onsubmit = async e => {
         e.preventDefault();
-        const f = new FormData(e.target), o = Object.fromEntries(f), up = f.get("upload");
+        if (busy) return;
+        const f = new FormData(e.target), o = Object.fromEntries(f), up = f.get("upload"), hasUp = !!(up && up.size);
         const out = { id: d.id || "doc-" + Date.now().toString(36), title: o.title.trim(), when: o.when.trim(), audience: o.audience === "all" ? "all" : "tc", lang: o.lang,
           body: o.body.replace(/\s+$/, ""), body_ko: o.body_ko.replace(/\s+$/, ""), file: d.file || "", file_name: d.file_name || "" };
+        // 올리기 전에 먼저 거른다 — 걸러질 저장에 파일부터 올리지 않게
+        if (!hasUp && out.file && !out.file.includes("/field/" + out.audience + "/")) { Shell.toast("보는 사람을 바꾸면 파일을 다시 올려야 합니다"); return; }
+        if (!out.body && !out.file && !hasUp) { msg.textContent = "글이나 파일 중 하나는 있어야 합니다"; return; }
+        busy = true;
+        let fresh = "";   // 이번에 올린 파일 — 저장이 실패하면 saveList 가 도로 지운다
         try {
-          if (up && up.size) {
-            md.querySelector("#fmsg").textContent = "파일 올리는 중…";
-            out.file = await Store.uploadFile(plan.id, up, "field/" + out.audience); out.file_name = up.name;
-          } else if (out.file && !out.file.includes("/field/" + out.audience + "/")) {
-            Shell.toast("보는 사람을 바꾸면 파일을 다시 올려야 합니다"); return;
-          }
-          if (!out.body && !out.file) { md.querySelector("#fmsg").textContent = "글이나 파일 중 하나는 있어야 합니다"; return; }
+          if (hasUp) { msg.textContent = "파일 올리는 중…"; fresh = out.file = await Store.uploadFile(plan.id, up, "field/" + out.audience); out.file_name = up.name; }
           Object.keys(out).forEach(k => { if (out[k] === "") delete out[k]; });
           const list = field.slice(); if (i == null) list.push(out); else list[i] = out;
-          await save(list); Shell.closeModal(); Shell.toast("저장했습니다"); App.refresh();
-        } catch (err) { md.querySelector("#fmsg").textContent = err.message; }
+          const left = await saveList(plan, "docs", list, fresh);   // 바꿔 올렸으면 옛 파일은 여기서 지워진다
+          Shell.closeModal(); Shell.toast(savedText(left)); App.refresh();
+        } catch (err) { msg.textContent = err.message; }
+        busy = false;
       };
       const del = md.querySelector("#fdel");
       if (del) del.onclick = async () => {
-        if (!confirm(`「${d.title}」을 목록에서 지울까요?`)) return;
-        try { await save(field.filter((_, k) => k !== i)); Shell.closeModal(); App.refresh(); } catch (err) { Shell.toast(err.message); }
+        if (busy || !confirm(`「${d.title}」을 목록에서 지울까요?${ownFiles(plan, [d.file]).length ? "\n올려 둔 파일도 저장소에서 지워집니다 — 되돌릴 수 없습니다." : ""}`)) return;
+        busy = true;
+        try {
+          const left = await saveList(plan, "docs", field.filter((_, k) => k !== i));
+          Shell.closeModal(); Shell.toast(left ? `목록에서 지웠습니다 — 다만 저장소의 파일 ${left}개는 지우지 못했습니다` : "지웠습니다"); App.refresh();
+        } catch (err) { busy = false; Shell.toast(err.message); }
       };
-    };
-    box.querySelector("#fd-add").onclick = () => editField(null);
+    };    box.querySelector("#fd-add").onclick = () => editField(null);
     box.querySelectorAll("[data-fd]").forEach(b => b.onclick = () => editField(+b.dataset.fd));
     wireFileList(box, plan, "proofs"); wireFileList(box, plan, "promo");
   }
@@ -397,32 +464,41 @@ window.AdminView = (function () {
           <label>발행일<input class="inp" type="date" name="issued_on" value="${esc(d.issued_on || "")}"></label>
           <label class="full">메모 (고객에게 보임)<input class="inp" name="note" value="${esc(d.note || "")}" maxlength="80" placeholder="공급가액 · 사업자 이름 등"></label>`
         : `<label class="full">설명 (고객에게 보임)<input class="inp" name="caption" value="${esc(d.caption || "")}" maxlength="120"></label>`}
-        <label class="full">파일 (PDF · 그림, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)}` : ""}<input class="inp" type="file" name="upload" accept="${c.accept}" ${d.file || d.url ? "" : "required"}></label>
+        <label class="full">파일 (PDF · 그림, 10MB 이하)${d.file ? ` — 지금: ${esc(d.file_name || d.file)} (새 파일을 고르면 지금 파일은 지워집니다)` : ""}<input class="inp" type="file" name="upload" accept="${c.accept}" ${d.file || d.url ? "" : "required"}></label>
         <div class="full row-actions"><button class="btn primary">저장</button>${i != null ? '<button type="button" class="btn danger" id="fldel">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
           <span class="muted" id="flmsg" style="font-size:13px"></span></div></form>`, true);
-      const save = async arr => { const it = Object.assign({}, plan.itinerary, { [key]: arr }); Object.assign(plan, await Store.savePlan(plan.id, { itinerary: it }, plan.updated_at)); };
+      const msg = md.querySelector("#flmsg");
+      let busy = false;   // 올리고 저장하는 사이 또 누르면 같은 파일이 두 번 올라간다
       md.querySelector("#flf").onsubmit = async e => {
         e.preventDefault();
+        if (busy) return;
+        busy = true;
         const f = new FormData(e.target), o = Object.fromEntries(f), up = f.get("upload");
         const out = Object.assign({}, d, { id: d.id || key + "-" + Date.now().toString(36), title: o.title.trim() });
         if (key === "proofs") Object.assign(out, { kind: o.kind, issued_on: o.issued_on, note: o.note.trim() }); else out.caption = o.caption.trim();
+        let fresh = "";   // 이번에 올린 파일 — 저장이 실패하면 saveList 가 도로 지운다
         try {
-          if (up && up.size) { md.querySelector("#flmsg").textContent = "파일 올리는 중…"; out.file = await Store.uploadFile(plan.id, up, c.folder); out.file_name = up.name; }
+          if (up && up.size) { msg.textContent = "파일 올리는 중…"; fresh = out.file = await Store.uploadFile(plan.id, up, c.folder); out.file_name = up.name; }
           Object.keys(out).forEach(k => { if (out[k] === "") delete out[k]; });
           const arr = list.slice(); if (i == null) arr.push(out); else arr[i] = out;
-          await save(arr); Shell.closeModal(); Shell.toast("저장했습니다"); App.refresh();
-        } catch (err) { md.querySelector("#flmsg").textContent = err.message; }
+          const left = await saveList(plan, key, arr, fresh);   // 바꿔 올렸으면 옛 파일은 여기서 지워진다
+          Shell.closeModal(); Shell.toast(savedText(left)); App.refresh();
+        } catch (err) { msg.textContent = err.message; }
+        busy = false;
       };
       const del = md.querySelector("#fldel");
       if (del) del.onclick = async () => {
-        if (!confirm(`「${d.title}」을 목록에서 지울까요?`)) return;
-        try { await save(list.filter((_, k) => k !== i)); Shell.closeModal(); App.refresh(); } catch (err) { Shell.toast(err.message); }
+        if (busy || !confirm(`「${d.title}」을 목록에서 지울까요?${ownFiles(plan, [d.file]).length ? "\n올려 둔 파일도 저장소에서 지워집니다 — 되돌릴 수 없습니다." : ""}`)) return;
+        busy = true;
+        try {
+          const left = await saveList(plan, key, list.filter((_, k) => k !== i));
+          Shell.closeModal(); Shell.toast(left ? `목록에서 지웠습니다 — 다만 저장소의 파일 ${left}개는 지우지 못했습니다` : "지웠습니다"); App.refresh();
+        } catch (err) { busy = false; Shell.toast(err.message); }
       };
     };
     box.querySelectorAll(`[data-fl-add="${key}"]`).forEach(b => b.onclick = () => edit(null));
     box.querySelectorAll("[data-fl-edit]").forEach(b => { const [k, i] = b.dataset.flEdit.split(":"); if (k === key) b.onclick = () => edit(+i); });
   }
-
   /* ---------- 일정 자료 ---------- */
   function data(box, plan) {
     box.innerHTML = `<p class="muted" style="font-size:13px;margin-top:0">일정 · 장소 · 항공 · 연락처 · 보험 · 고객 안내문이 모두 이 자료 하나에 있습니다. 여기를 고치면 TC · 고객 화면이 같이 바뀝니다.
