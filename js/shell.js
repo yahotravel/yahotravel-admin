@@ -5,7 +5,7 @@
  *   설정(테마 · 글자 크기)은 localStorage project_settings_v1, 패널 열림 상태는 yaho_admin_panel_v1.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261209v23";
+window.SiteVersion = "20261210v24";
 
 window.Shell = (function () {
   const ICONS = {

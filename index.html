@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="build" content="20261209v23">
+<meta name="build" content="20261210v24">
 <meta name="robots" content="noindex">
 <title>야호트래블 플랜</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -13,28 +13,28 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="야호 플랜">
-<link rel="stylesheet" href="css/tokens.css?v=20261209v23">
-<link rel="stylesheet" href="css/app.css?v=20261209v23">
+<link rel="stylesheet" href="css/tokens.css?v=20261210v24">
+<link rel="stylesheet" href="css/app.css?v=20261210v24">
 </head>
 <body>
-<script src="js/config.js?v=20261209v23"></script>
-<script src="data/japan.js?v=20261209v23"></script>
+<script src="js/config.js?v=20261210v24"></script>
+<script src="data/japan.js?v=20261210v24"></script>
 <script>
 /* 데모 자료(실제 원가 포함)는 이 PC(localhost)에서만 싣는다 — 배포판에는 파일 자체가 없다 (.gitignore) */
 window.DEMO_CODES = ["1116", "1208", "1210", "0112", "0119", "0131", "0212", "0214", "0224", "0412"];
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) document.write(DEMO_CODES.map(c => '<script src="data/demo-' + c + '.js?v=20261209v23"><\/script>').concat(['<script src="data/demo-extra.js?v=20261209v23"><\/script>']).join(""));
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) document.write(DEMO_CODES.map(c => '<script src="data/demo-' + c + '.js?v=20261210v24"><\/script>').concat(['<script src="data/demo-extra.js?v=20261210v24"><\/script>']).join(""));
 </script>
-<script src="js/shell.js?v=20261209v23"></script>
-<script src="js/store.js?v=20261209v23"></script>
-<script src="js/itinerary.js?v=20261209v23"></script>
-<script src="js/map.js?v=20261209v23"></script>
-<script src="js/views/overview.js?v=20261209v23"></script>
-<script src="js/views/customer.js?v=20261209v23"></script>
-<script src="js/views/promo.js?v=20261209v23"></script>
-<script src="js/views/tc.js?v=20261209v23"></script>
-<script src="js/views/docs.js?v=20261209v23"></script>
-<script src="js/views/admin.js?v=20261209v23"></script>
-<script src="js/app.js?v=20261209v23"></script>
+<script src="js/shell.js?v=20261210v24"></script>
+<script src="js/store.js?v=20261210v24"></script>
+<script src="js/itinerary.js?v=20261210v24"></script>
+<script src="js/map.js?v=20261210v24"></script>
+<script src="js/views/overview.js?v=20261210v24"></script>
+<script src="js/views/customer.js?v=20261210v24"></script>
+<script src="js/views/promo.js?v=20261210v24"></script>
+<script src="js/views/tc.js?v=20261210v24"></script>
+<script src="js/views/docs.js?v=20261210v24"></script>
+<script src="js/views/admin.js?v=20261210v24"></script>
+<script src="js/app.js?v=20261210v24"></script>
 <script>
 /* 설치(홈 화면에 추가)용 서비스 워커 — https 또는 이 PC에서만 */
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});

@@ -282,10 +282,83 @@ window.AdminView = (function () {
   }
 
   /* ---------- 서류 ---------- */
+  /* TC 전달 서류 (itinerary.kit): 출발 전 직원이 출력해서 TC 에게 넘기는 종이 서류 체크리스트.
+     [{ id, title, qty, note, ready, handed }] — 고객에게는 주지 않는다 (Store.customerize · DB 함수 모두 목록에 없음).
+     기본 목록은 1208 애광원 사이타마 시찰 때 실제로 챙긴 서류를 일반화한 것 */
+  const KIT_TEMPLATE = [
+    ["여권 명단 (한국어)", "", "TC 보관 · 인원 확인"],
+    ["여권 명단 (일본어)", "", "현지 버스 회사 전달용"],
+    ["항공사 요청사항", "", "휠체어 · 기내식 등 특별 요청"],
+    ["항공 단체 예약정보", "", "공항 카운터 제시"],
+    ["일정확인서 · 방문 기획서", "", "방문처 · 입국 심사 대비"],
+    ["숙박 · 조식 안내", "", ""],
+    ["여행 일정표 (가격 제거)", "", "고객 배포용"],
+    ["식사 예약서", "", ""],
+    ["현지 버스 정리표", "", "기사님 전달용"],
+    ["호텔 예약 메일", "", "체크인 때 제시"]
+  ];
+  function kitHtml(plan) {
+    const kit = plan.itinerary.kit || [];
+    const n = k => kit.filter(x => x[k]).length;
+    return `<div class="spread" style="margin-bottom:8px"><h2 style="margin:0">TC 전달 서류 (종이)</h2><div class="row-actions">
+        ${kit.length ? "" : '<button class="btn" id="kit-tpl">기본 목록 넣기</button>'}
+        <a class="btn" href="#/plans/${plan.id}/admin/doc/kit">${icon("printer", "ic-14")} 목록 인쇄</a>
+        <button class="btn primary" id="kit-add">${icon("plus", "ic-14")} 추가</button></div></div>
+      <p class="muted" style="font-size:13px;margin-top:0">출발 전에 출력해서 TC 에게 넘길 종이 서류입니다. 출력하면 「준비」, TC 에게 넘기면 「전달」을 체크하세요.
+        TC 화면 「긴급」 탭에 목록과 받은 여부가 나옵니다 (고객에게는 안 보임). ${kit.length ? `<b id="kit-count">준비 ${n("ready")}/${kit.length} · 전달 ${n("handed")}/${kit.length}</b>` : ""}</p>
+      <div class="tbl-wrap" style="margin-bottom:18px"><table class="tbl kit-tbl"><thead><tr><th>준비</th><th>전달</th><th>서류</th><th>매수</th><th>메모</th><th></th></tr></thead>
+        <tbody>${kit.map((d, i) => `<tr class="${d.handed ? "done" : ""}">
+          <td><input type="checkbox" data-kit="${i}:ready" ${d.ready ? "checked" : ""} aria-label="${esc(d.title)} 준비"></td>
+          <td><input type="checkbox" data-kit="${i}:handed" ${d.handed ? "checked" : ""} aria-label="${esc(d.title)} 전달"></td>
+          <td><b>${esc(d.title)}</b></td><td class="small">${esc(d.qty || "")}</td><td class="small">${esc(d.note || "")}</td>
+          <td><button class="btn sm" data-kit-edit="${i}" aria-label="고치기">${icon("edit", "ic-14")}</button></td></tr>`).join("")
+          || '<tr><td colspan="6" class="muted">아직 없습니다 — 「기본 목록 넣기」로 시작하거나 하나씩 추가하세요</td></tr>'}</tbody></table></div>`;
+  }
+  function wireKit(box, plan) {
+    const kit = () => (plan.itinerary.kit || []).slice();
+    const save = async list => { const it = Object.assign({}, plan.itinerary, { kit: list }); await Store.savePlan(plan.id, { itinerary: it }); plan.itinerary = it; };
+    const again = () => docs(box, plan);
+    const tpl = box.querySelector("#kit-tpl");
+    if (tpl) tpl.onclick = async () => {
+      try { await save(KIT_TEMPLATE.map(([title, qty, note], i) => Object.assign({ id: "kit-" + Date.now().toString(36) + i, title }, qty ? { qty } : {}, note ? { note } : {}))); again(); }
+      catch (e) { Shell.toast(e.message); }
+    };
+    box.querySelectorAll("[data-kit]").forEach(cb => cb.onchange = async () => {
+      const [i, k] = cb.dataset.kit.split(":"), list = kit();
+      list[+i] = Object.assign({}, list[+i], { [k]: cb.checked });
+      if (k === "handed" && cb.checked) list[+i].ready = true;   // 넘겼으면 준비된 것
+      if (k === "ready" && !cb.checked) list[+i].handed = false;
+      try { await save(list); again(); } catch (e) { cb.checked = !cb.checked; Shell.toast(e.message); }
+    });
+    const edit = i => {
+      const d = i == null ? {} : kit()[i];
+      const md = Shell.modal(`<h3>${i == null ? "TC 전달 서류 추가" : "TC 전달 서류"}</h3><form class="form" id="kf">
+        <label class="full">서류<input class="inp" name="title" value="${esc(d.title || "")}" required maxlength="80" placeholder="여권 명단 (일본어)"></label>
+        <label>매수<input class="inp" name="qty" value="${esc(d.qty || "")}" maxlength="30" placeholder="2페이지 · 2매씩 8장"></label>
+        <label>메모<input class="inp" name="note" value="${esc(d.note || "")}" maxlength="80" placeholder="현지 버스 회사 전달용"></label>
+        <div class="full row-actions"><button class="btn primary">저장</button>${i != null ? '<button type="button" class="btn danger" id="kdel">삭제</button>' : ""}<button type="button" class="btn" onclick="Shell.closeModal()">취소</button></div></form>`, true);
+      md.querySelector("#kf").onsubmit = async e => {
+        e.preventDefault();
+        const o = Object.fromEntries(new FormData(e.target)), list = kit();
+        const out = Object.assign({}, d, { id: d.id || "kit-" + Date.now().toString(36), title: o.title.trim(), qty: o.qty.trim(), note: o.note.trim() });
+        ["qty", "note"].forEach(k => { if (!out[k]) delete out[k]; });
+        if (i == null) list.push(out); else list[i] = out;
+        try { await save(list); Shell.closeModal(); again(); } catch (err) { Shell.toast(err.message); }
+      };
+      const del = md.querySelector("#kdel");
+      if (del) del.onclick = async () => {
+        if (!confirm(`「${d.title}」을 목록에서 지울까요?`)) return;
+        try { await save(kit().filter((_, k) => k !== i)); Shell.closeModal(); again(); } catch (err) { Shell.toast(err.message); }
+      };
+    };
+    box.querySelector("#kit-add").onclick = () => edit(null);
+    box.querySelectorAll("[data-kit-edit]").forEach(b => b.onclick = () => edit(+b.dataset.kitEdit));
+  }
+
   async function docs(box, plan) {
     const issued = await Store.documents(plan.id);
     const field = plan.itinerary.docs || [];
-    box.innerHTML = `<div class="spread" style="margin-bottom:8px"><h2 style="margin:0">현장 서류</h2><button class="btn primary" id="fd-add">${icon("plus", "ic-14")} 서류 추가</button></div>
+    box.innerHTML = kitHtml(plan) + `<div class="spread" style="margin-bottom:8px"><h2 style="margin:0">현장 서류</h2><button class="btn primary" id="fd-add">${icon("plus", "ic-14")} 서류 추가</button></div>
       <p class="muted" style="font-size:13px;margin-top:0">세관 · 입국 안내문, 초청장, 전자항공권처럼 현장에서 바로 꺼내 보여 줄 서류입니다. TC · 고객 화면의 「긴급」 탭 맨 위에 나옵니다.
         <b>여권번호 같은 개인정보는 넣지 마세요.</b></p>
       <div class="tbl-wrap" style="margin-bottom:18px"><table class="tbl"><thead><tr><th>제목</th><th>언제</th><th>보는 사람</th><th>내용</th><th></th></tr></thead>
@@ -346,6 +419,7 @@ window.AdminView = (function () {
     box.querySelector("#fd-add").onclick = () => editField(null);
     box.querySelectorAll("[data-fd]").forEach(b => b.onclick = () => editField(+b.dataset.fd));
     wireFileList(box, plan, "proofs"); wireFileList(box, plan, "promo");
+    wireKit(box, plan);
   }
 
   /* 고객 증빙 서류(itinerary.proofs) · 홍보물(itinerary.promo) — 파일을 올리면 고객 탭 · 홍보 탭에 그대로 나온다 */

@@ -439,6 +439,17 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .doc-btn .ic-wrap { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--active); flex: none; }
 .doc-btn small { color: var(--muted); font-size: 12px; }
 .doc-view { display: grid; gap: 12px; }
+
+/* TC 전달 종이 서류 — 관리자 체크 표 · TC 긴급 탭 목록 */
+.kit-tbl td:nth-child(-n+2) { width: 44px; text-align: center; vertical-align: middle; }
+.kit-tbl input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; accent-color: var(--fg); }
+.kit-tbl tr.done td:nth-child(3) b { color: var(--muted); }
+.kit-list { padding: 4px 14px; }
+.kit-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.kit-row:last-child { border-bottom: 0; }
+.kit-row > svg { color: var(--muted); }
+.kit-row.on > svg { color: var(--fg); }
+.kit-row small { display: block; color: var(--muted); font-size: 12px; }
 .doc-body { white-space: pre-wrap; font-size: 20px; line-height: 1.7; padding: 16px; border-radius: var(--r-md); background: #fff; color: #111; border: 1px solid var(--line); }
 .doc-ko { font-size: 14px; color: var(--muted); }
 .doc-ko > div { white-space: pre-wrap; margin-top: 6px; line-height: 1.6; }

@@ -392,6 +392,18 @@ window.TcView = (function () {
     } catch (e) { if (w) w.close(); Shell.toast("파일을 열지 못했습니다: " + e.message); }
   }
 
+  /* ---------- TC 가 챙겨 갈 종이 서류 (itinerary.kit, 관리자 › 서류에서 체크) — TC · 관리자만. 고객 자료에는 kit 가 오지 않는다 */
+  function kitList(plan) {
+    const kit = Store.isCustomer() ? [] : (plan.itinerary.kit || []).filter(d => d && d.title);
+    if (!kit.length) return "";
+    const got = kit.filter(d => d.handed).length;
+    return `<div class="sos-sec">챙겨 갈 종이 서류 · 받음 ${got}/${kit.length}</div>
+      <div class="card kit-list">${kit.map(d => `<div class="kit-row${d.handed ? " on" : ""}">${icon(d.handed ? "check" : "clock", "ic-14")}
+        <span><b>${esc(d.title)}</b>${d.qty ? ` <span class="muted">· ${esc(d.qty)}</span>` : ""}${d.note ? `<small>${esc(d.note)}</small>` : ""}</span>
+        <span class="badge${d.handed ? " p3" : d.ready ? " p1" : ""}">${d.handed ? "받음" : d.ready ? "준비됨" : "준비 중"}</span></div>`).join("")}</div>
+      ${got < kit.length ? '<p class="muted" style="font-size:12px;margin:6px 0 0">아직 못 받은 서류는 출발 전에 사무실에 확인하세요.</p>' : ""}`;
+  }
+
   /* ---------- 긴급 ---------- */
   function sos(el, plan) {
     const T = plan.itinerary, ins = T.insurance || {};
@@ -402,7 +414,7 @@ window.TcView = (function () {
     };
     const grp = g => (T.contacts || []).filter(c => (c.group || "local") === g);
     const office = Store.isOffice(), local = grp("local");
-    el.innerHTML = docCards(plan) + `
+    el.innerHTML = docCards(plan) + kitList(plan) + `
       <div class="sos-sec">항공</div>
       <div class="grid g2">${(T.flights || []).map((f, fi) => `<div class="card big-able" data-flight="${fi}">
         <div class="spread"><b style="font-size:18px">${esc(f.no)}</b><span class="muted" style="font-size:13px">${f.team ? esc(f.team) + " · " : ""}${esc(f.airline || "")} · ${fmtDate(f.date, true)}</span></div>

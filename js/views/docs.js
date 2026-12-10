@@ -19,9 +19,10 @@ window.Docs = (function () {
     ["rooming", "bed", "객실 배정표", "호텔별 객실 · 투숙객 (CSV)"],
     ["settlement", "wallet", "정산서", "판매 · 입금 · 원가 · 수익"],
     ["receipt", "check", "영수증", "입금 건별 발행"],
-    ["invoice", "briefcase", "현지 업체 인보이스 대장", "업체 · 번호 · 금액 · 결제일 · 증빙"]
+    ["invoice", "briefcase", "현지 업체 인보이스 대장", "업체 · 번호 · 금액 · 결제일 · 증빙"],
+    ["kit", "luggage", "TC 전달 서류 목록", "출발 전 TC 에게 넘길 종이 서류 · 받은 사람 서명"]
   ];
-  const PREFIX = { quote: "Q", contract: "C", roster_air: "LA", roster_ins: "LI", rooming: "RM", settlement: "S", receipt: "R", invoice: "IV" };
+  const PREFIX = { quote: "Q", contract: "C", roster_air: "LA", roster_ins: "LI", rooming: "RM", settlement: "S", receipt: "R", invoice: "IV", kit: "TK" };
   const CANCEL = [["여행 개시 30일 전까지", "계약금 전액 환급"], ["여행 개시 29일 ~ 20일 전", "여행요금의 10%"], ["여행 개시 19일 ~ 10일 전", "여행요금의 15%"],
     ["여행 개시 9일 ~ 8일 전", "여행요금의 20%"], ["여행 개시 7일 ~ 1일 전", "여행요금의 30%"], ["여행 당일 통보 또는 연락 없이 불참", "여행요금의 50%"]];
   const today = () => new Date().toISOString().slice(0, 10);
@@ -126,6 +127,18 @@ window.Docs = (function () {
         <table><tr><th>분류</th><th>업체 · 항목</th><th>인보이스 번호</th><th>결제일</th><th class="num">금액</th><th>상태</th><th>증빙</th></tr>
           ${rows.map(r => `<tr><td>${esc(r.cat)}</td><td>${esc(r.vendor || "")} ${esc(r.name)}</td><td>${esc(r.invoice_no || "")}</td><td>${r.paid_on || ""}</td><td class="num">${r.act == null ? "" : r.cur === "JPY" ? yen(r.act) : won(r.act)}</td><td>${r.status === "receipt" ? "결제 완료" : r.status === "booked" ? "현장 결제" : r.status}</td><td class="small">${r.file_path ? "파일 있음" : esc(r.evidence || "없음")}</td></tr>`).join("")}</table>
         <p class="small">업체 · 인보이스 번호 · 증빙 파일은 비용 화면에서 항목을 눌러 입력합니다.</p>${coBlock()}`;
+    } else if (kind === "kit") {
+      // 출발 전 직원 → TC 종이 서류 인계 목록 (itinerary.kit). 출력해서 함께 확인하고 서명한다.
+      const kit = T.kit || [];
+      let tcs = [];
+      try { const [staff, ids] = await Promise.all([Store.staffList(), Store.assignments(plan.id)]); tcs = staff.filter(s => ids.includes(s.id)).map(s => s.display_name); } catch (e) { /* 권한 없음 */ }
+      const box = on => on ? "☑" : "☐";
+      body = `<h1>TC 전달 서류 목록</h1><div class="meta"><span>${esc(plan.title)} · ${period(plan)}</span><span>인솔 ${esc(tcs.join(", ") || "—")}</span></div>
+        <table><tr><th style="width:36px">No</th><th>서류</th><th style="width:110px">매수</th><th>메모</th><th style="width:44px">준비</th><th style="width:44px">받음</th></tr>
+          ${kit.map((d, i) => `<tr><td>${i + 1}</td><td><b>${esc(d.title)}</b></td><td>${esc(d.qty || "")}</td><td class="small">${esc(d.note || "")}</td><td style="text-align:center">${box(d.ready)}</td><td style="text-align:center">${box(d.handed)}</td></tr>`).join("")
+            || '<tr><td colspan="6">목록이 비어 있습니다 — 서류 화면에서 항목을 넣으세요</td></tr>'}</table>
+        <p class="small">개인정보(여권 · 복지카드 등)가 든 출력물은 행사 후 회수해 파기합니다.</p>
+        <div class="sign"><div>전달한 사람 (직원) :　　　　　　　(서명)</div><div>받은 사람 (TC) : ${esc(tcs.join(", "))}　　　　　(서명)</div><div>전달일 :　　　　년　　월　　일</div></div>${coBlock()}`;
     }
 
     el.innerHTML = `<div class="doc-tools">
