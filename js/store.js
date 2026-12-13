@@ -115,13 +115,6 @@ window.Store = (function () {
       try { myPlans = check(await c.rpc("get_my_plans")) || []; } catch (e) { myPlans = []; myPlansErr = e; }
     }
   }
-  async function signIn(email, password) {
-    const c = await client();
-    const data = check(await c.auth.signInWithPassword({ email, password }));
-    user = data.user; await loadProfile(); mode = "live";
-    sessionStorage.removeItem(MODE_KEY);
-    return state();
-  }
   async function signOut() {
     if (mode === "live") { try { await (await client()).auth.signOut(); } catch (e) { /* 이미 끊김 */ } }
     user = null; profile = null; mode = null; myPlans = null; myPlansErr = null; offline = false; sessionStorage.removeItem(MODE_KEY);
@@ -408,7 +401,7 @@ window.Store = (function () {
   }
 
   return { get offline() { return offline; }, snap, snapPlan, dropSnapPlan, cachedFile, storeFile, dropFiles,
-    init, signIn, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
+    init, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,

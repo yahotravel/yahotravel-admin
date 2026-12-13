@@ -312,7 +312,6 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 /* 로그인 */
 .login { max-width: 380px; margin: 8vh auto 0; }
 .login .card { display: grid; gap: 12px; }
-.login .inp { width: 100%; font-size: 16px; padding: 10px 12px; }
 
 /* 플랜 목록 */
 .plan-row { display: grid; grid-template-columns: 6px 1fr auto; gap: 14px; align-items: center; padding: 14px 16px; text-decoration: none; color: inherit; }
