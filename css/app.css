@@ -1,7 +1,7 @@
 /* css/app.css — 야호트래블 행사 화면 시제품. WebApp Common GUI 「화면」 규칙(레일 60 · 패널 240 · 헤더 48 · 사다리꼴 탭 · 960px)을 따른다.
    색 값은 쓰지 않고 tokens.css 의 역할 이름과 팔레트(--spN-*)만 쓴다.
    화면 폭 기준은 다섯 값뿐이다 — 원본은 js/util.js 의 Shell.BP 이고, @media 조건에는 변수를 쓸 수 없어 여기에는 숫자를 그대로 적는다.
-     560 phone(휴대폰 한 줄 배치) · 600 mapNote(지도 출처 글 숨김 · 범례 접음) · 900 nowStack(지금 탭이 카드 위 · 지도 아래로)
+     560 phone(휴대폰 한 줄 배치) · 600 mapNote(지도 출처 글 숨김 · 범례 접음) · 900 nowStack(예전 「지금」 탭용 — 지금은 쓰는 곳 없음)
      960 drawer(레일 · 패널이 서랍으로) · 1100 mapStack(지도와 목록이 위아래로)
      max-width 는 그 값, min-width 는 그 값 + 1 로 쓴다. 다른 값을 쓰면 배포 전 검사(node tools/version.mjs --check)에서 걸린다. */
 * { box-sizing: border-box; }
@@ -231,20 +231,7 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 .modal { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; width: min(440px, 92vw); }
 
 /* ---------- 일정 (타임라인) ---------- */
-.day-head { display: flex; align-items: center; gap: 10px; margin: 26px 0 10px; }
-.day-head:first-child { margin-top: 0; }
 .day-dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; flex: none; }
-.tl { list-style: none; margin: 0; padding: 0; position: relative; }
-.tl li { display: grid; grid-template-columns: 92px 18px 1fr; gap: 8px; padding: 6px 0; align-items: start; }
-.tl .time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); padding-top: 1px; white-space: nowrap; }
-.tl .pip { width: 12px; height: 12px; border-radius: 50%; margin: 4px auto 0; border: 2px solid var(--muted); background: var(--surface); position: relative; }
-.tl li:not(:last-child) .pip::after { content: ""; position: absolute; left: 3px; top: 12px; width: 2px; height: 34px; background: var(--line); }
-.tl .what { font-size: 14px; }
-.tl .what .t { font-weight: 600; }
-.tl .what .n { font-size: 12.5px; color: var(--muted); }
-.tl li.kind-move .what .t { font-weight: 400; color: var(--muted); }
-.tl li.now { background: var(--active); border-radius: var(--r-md); }
-.tl li.past { opacity: .5; }
 
 /* ---------- 지도 ---------- */
 .map-card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
@@ -330,6 +317,9 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
 /* 달력 */
 /* 달력 = 연도별 1년 보기 (GitHub 작업 표시 방식) */
 .yg-list { display: grid; gap: 14px; }
+.yg-half { display: none; }
+.yg-half .yg-grid + .yg-grid { margin-top: 10px; }
+@media (max-width: 560px) { .yg-full { display: none; } .yg-half { display: block; } .yg { padding: 10px; } }
 .yg { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 12px 14px; }
 .yg-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
 .yg-head b { font-size: 15px; }
@@ -412,36 +402,14 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .subnav::-webkit-scrollbar { display: none; }
 .subnav a { flex: none; padding: 7px 14px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface); text-decoration: none; color: var(--fg); font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
 .subnav a.on { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 700; }
-.tl li { grid-template-columns: 92px 18px 1fr auto; }
-.tl .tl-link { font-size: 12px; text-decoration: none; display: inline-flex; gap: 3px; align-items: center; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-pill); white-space: nowrap; color: var(--fg); background: var(--surface); }
-/* 시각: 넓은 화면은 "시작" (이동 · 항공은 "시작–끝"), 휴대폰은 시작(왼쪽) 아래 끝(오른쪽) */
-.tl .time:not(.span) .sep, .tl .time:not(.span) .te { display: none; }
-@media (max-width: 560px) {
-  .tl li { grid-template-columns: 50px 14px 1fr auto; gap: 6px; }
-  .tl .time { font-size: 12px; display: flex; flex-direction: column; line-height: 1.25; }
-  .tl .time .sep { display: none !important; }
-  .tl .time .ts { text-align: left; }
-  .tl .time .te { display: block !important; text-align: right; color: var(--muted); opacity: .75; }
-}
 
 /* TC */
-.now-card .big { font-size: 21px; font-weight: 800; margin: 2px 0; line-height: 1.3; }
-.now-card .meta { font-size: 14px; color: var(--muted); }
-.bar { height: 8px; border-radius: 999px; background: var(--sunken); overflow: hidden; margin-top: 10px; }
-.bar span { display: block; height: 100%; background: var(--fg); }
-.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-.stat { background: var(--bg); border-radius: var(--r-md); padding: 8px 10px; }
-.stat .v { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.stat .l { font-size: 12px; color: var(--muted); }
-.now-map .map-body { height: 380px; }
 .full-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
 .full-grid .map-body { height: calc(100vh - 230px); min-height: 400px; }
 .full-grid .side { max-height: calc(100vh - 230px); overflow-y: auto; }
 @media (max-width: 1100px) { .full-grid { grid-template-columns: 1fr; } .full-grid .side { max-height: max(220px, calc(100dvh - 520px)); } .full-grid .map-body { height: 340px; } }
 /* 일정 목록 상자: 재생 중 지금 일정이 상자 안에서 위로 올라온다 (페이지는 그대로) */
 .list-box { overflow-y: auto; overscroll-behavior: contain; }
-#today.list-box { max-height: 300px; }
-@media (max-width: 1100px) { #today.list-box { max-height: 240px; } .now-map .map-body { height: 320px; } }
 @media (max-width: 1100px) { .full-grid .map-body { min-height: 0; } }
 @media (max-width: 560px) { .full-grid .map-body { height: 280px; } }
 .call, .call-find { display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-decoration: none; color: inherit; }
@@ -554,31 +522,67 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
   @page { size: A4; margin: 12mm; }
 }
 
-/* 지금 탭: 가장 가까운 일정 · 다음 이동 (왼쪽) + 지도 (오른쪽, 화면 아래 끝까지). 좁으면 카드 위 · 지도 아래 */
-.now2 { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: 12px; align-items: start; }
-.now-side { display: grid; gap: 10px; min-width: 0; }
-.now-clock { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.now-clock .clock { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.now2 .now-card { padding: 12px 14px; }
-.now2 .now-card .big { font-size: 19px; }
-.now2 .bar { margin-top: 6px; }
-.now2 .stat-row { margin-top: 8px; gap: 6px; }
-.now2 .stat { padding: 6px 8px; }
-.now2 .stat .v { font-size: 16px; }
+/* 플랜 안에서만 보이는 레일 칸(일정 · 관리자 · 고객정보 · 고객 · 홍보 · 긴급) — 위쪽 칸들과 가는 선으로 나눈다 */
+.rail-btn[hidden], .rail-sep[hidden] { display: none; }
+.rail-sep { width: 28px; border-top: 1px solid var(--line); margin: 6px 0; flex: none; }
+.rail-btn.sos { color: var(--alert); }
+.rail-btn.sos.on { background: var(--alert); color: #fff; }
+/* 휴대폰에서는 머리줄 탭을 쓰지 않는다 */
+@media (max-width: 560px) { .tabs-wrap .tabs { display: none; } }
+
+/* 일정 타임라인 (plans.iseohyun.com 과 같은 모양 — js/itinerary.js Itin.timeline · drawGraph)
+   줄은 보통 흐름, 왼쪽 갈래 그래프(SVG)는 줄 위치를 재서 겹친다. 왼쪽 들임 = 갈래 너비(--ptl-gutter) */
+.ptl { position: relative; --ptl-accent: var(--link); }
+.ptl-graph { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; overflow: visible; }
+.ptl-area { font-size: 11px; font-weight: 700; fill: var(--muted); text-anchor: middle; dominant-baseline: central; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; }
+.ptl-seg { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; opacity: .35; }
+.ptl-seg.on { stroke: var(--ptl-accent); opacity: 1; }
+.ptl-dot { fill: var(--fg); fill-opacity: .45; stroke: var(--surface); stroke-width: 2; }
+.ptl-dot.on, .ptl-dot.now { fill: var(--ptl-accent); fill-opacity: 1; }
+.ptl-conn { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
+.ptl-conn.on { stroke: var(--ptl-accent); stroke-dasharray: none; }
+.ptl-row { position: relative; display: flex; align-items: center; gap: 6px; padding-left: var(--ptl-gutter); border-radius: var(--r-md); }
+.ptl-entry { min-height: 40px; cursor: pointer; }
+.ptl-entry:hover { background: var(--active); }
+.ptl-entry.sel { background: var(--active); box-shadow: inset 0 0 0 1px var(--line); }
+.ptl-entry.past { opacity: .45; }
+.ptl-entry.past.sel { opacity: 1; }
+.ptl-ebtn { flex: 1; min-width: 0; min-height: 40px; display: flex; align-items: center; border: 0; background: transparent; color: var(--fg); text-align: left; padding: 4px 6px 4px 0; font: inherit; cursor: pointer; }
+.ptl-time { flex: none; width: 3.4em; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ptl-range { display: flex; flex-direction: column; line-height: 1.2; }
+.ptl-tend { align-self: flex-end; white-space: nowrap; }
+.ptl-line { flex: 0 0 22px; border-top: 1px solid var(--line); margin-right: 8px; }
+.ptl-title { min-width: 0; font-size: 15px; line-height: 1.3; }
+.ptl-place { display: block; font-size: 12px; color: var(--muted); }
+.ptl-meal { flex: none; color: var(--muted); margin-right: 4px; }
+.ptl-tr { display: flex; align-items: center; gap: 4px; font-weight: 700; font-size: 14px; line-height: 1.25; }
+.ptl-tr > svg { flex: none; }
+.ptl-trtxt { display: inline-flex; flex-direction: column; min-width: 0; }
+.ptl-trsub { font-weight: 400; font-size: 12px; color: var(--muted); }
+/* 날짜 줄: 위는 강조색, 아래로 갈수록 바탕색 */
+.ptl-date { min-height: 34px; border-radius: 0; margin: 4px 0 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--ptl-accent) 22%, var(--surface)), var(--surface) 25%); }
+.ptl-date:first-child, .ptl-graph + .ptl-date { margin-top: 0; }
+.ptl-dlab { padding: 4px 6px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ptl-cnt { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+/* 날짜 사이 숙박 줄 */
+.ptl-stay { min-height: 30px; padding-top: 3px; padding-bottom: 3px; }
+.ptl-staybtn { display: inline-flex; align-items: center; gap: 6px; margin-left: 3.4em; max-width: calc(100% - 3.4em); border: 1px solid var(--line); background: var(--sunken); border-radius: var(--r-md); padding: 3px 10px; font-size: 13px; }
+.ptl-staybtn > svg { flex: none; }
+.ptl-stayname { font-weight: 700; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere; }
+/* 고른 일정 아래 세부 (장소 · 수속 · 바로가기) */
+.ptl-detail { display: block; padding: 2px 6px 10px calc(var(--ptl-gutter) + 3.4em + 30px); font-size: 13px; }
+.ptl-detail .meta { color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ptl-detail .meta b { color: var(--fg); }
+@media (max-width: 560px) { .ptl-detail { padding-left: calc(var(--ptl-gutter) + 8px); } }
+/* 지금 일정 · 오늘 밤 숙소: 강조색 옅은 바탕 + 테두리가 숨쉬듯 */
+.ptl-row.now { background: color-mix(in srgb, var(--ptl-accent) 12%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ptl-accent) 45%, transparent), inset -3px 0 0 color-mix(in srgb, var(--ptl-accent) 45%, transparent), inset 0 1px 0 color-mix(in srgb, var(--ptl-accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--ptl-accent) 45%, transparent); }
+.ptl-row.now::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 3px 0 0 var(--ptl-accent), inset -3px 0 0 var(--ptl-accent), inset 0 1px 0 var(--ptl-accent), inset 0 -1px 0 var(--ptl-accent); animation: ptl-breath 2.8s ease-in-out infinite; }
+@keyframes ptl-breath { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.ptl-row.now .ptl-time { color: var(--ptl-accent); font-weight: 700; }
+
 .proc { margin-top: 8px; padding: 7px 10px; border-radius: var(--r-md); background: var(--bg); font-size: 13px; display: flex; gap: 6px; align-items: baseline; }
 .proc b { white-space: nowrap; }
-@media (max-width: 900px) {
-  .now2 { grid-template-columns: 1fr; gap: 8px; }
-  .now-side { gap: 8px; }
-  .now2 .now-card { padding: 10px 12px; }
-  .now2 .now-card .big { font-size: 17px; }
-}
 
-/* 지금 카드 첫 줄: 제목 · n일차 배지 · 남은 시간(오른쪽) */
-.now-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.now-head .big { margin: 0; }
-.now-head .now-left { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.now2 .now-card .meta { margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 13px; text-decoration: none; cursor: pointer; font: inherit; font-size: 13px; }
 .chip:hover { background: var(--active); }

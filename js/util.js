@@ -78,7 +78,7 @@ window.Shell = (function () {
   applySettings(readSettings());
 
   /* 화면 폭 기준(px, 그 폭 이하일 때) — css/app.css 의 @media 값과 같은 다섯 가지뿐이다 (tools/version.mjs --check 가 맞는지 본다)
-     phone: 휴대폰 한 줄 배치 · mapNote: 지도 출처 글 숨김 · 범례 접음 · nowStack: 지금 탭이 카드 위 · 지도 아래로 ·
+     phone: 휴대폰 한 줄 배치 · mapNote: 지도 출처 글 숨김 · 범례 접음 · nowStack: (예전 「지금」 탭용 — 지금은 쓰는 곳 없음) ·
      drawer: 레일 · 패널이 서랍으로 · mapStack: 지도와 목록이 위아래로 */
   const BP = { phone: 560, mapNote: 600, nowStack: 900, drawer: 960, mapStack: 1100 };
   const mq = name => matchMedia(`(max-width: ${BP[name]}px)`);

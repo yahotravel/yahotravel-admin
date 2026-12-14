@@ -11,7 +11,7 @@
  *     — 이 줄과 index.html · share.html 의 ?v= 를 함께 바꾸고, 어긋난 곳이 없는지 검사한다.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261213v51";
+window.SiteVersion = "20261214v52";
 
 Object.assign(window.Shell, (function () {
   const { icon, esc, readSettings, saveSettings, applySettings, mq } = Shell;
@@ -49,6 +49,7 @@ Object.assign(window.Shell, (function () {
       ${o.bare ? "" : `<nav class="rail" aria-label="주 메뉴">
         <a class="logo" href="#/plans" title="야호트래블 플랜 관리">Y</a>
         ${(o.rail || []).map(r => `<a class="rail-btn" data-rail="${r.id}" href="#/${r.id}" title="${r.label}" aria-label="${r.label}">${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("")}
+        ${(o.planRail || []).length ? `<div class="rail-sep" hidden></div>` + o.planRail.map(r => `<a class="rail-btn ${r.cls || ""}" data-prail="${r.id}" href="#/plans" title="${r.label}" aria-label="${r.label}" hidden>${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("") : ""}
         <div class="spacer"></div>
         ${o.settingsPage ? `<a class="rail-btn" data-rail="settings" href="#/settings" title="설정" aria-label="설정">${icon("gear")}<span class="rail-lbl">설정</span></a>` : ""}
         <div class="rail-foot"></div>
@@ -111,6 +112,18 @@ Object.assign(window.Shell, (function () {
   function refreshRailFoot() { if (opts && opts.railFoot && app.querySelector(".rail-foot")) app.querySelector(".rail-foot").innerHTML = opts.railFoot(); }
   // 화면을 옮길 때마다 레일 주소를 기본(#/<id>)으로 되돌린다. 지도처럼 플랜을 보는 화면은 setRailHref로 그 플랜 주소를 건다
   function setRail(id) { app.querySelectorAll("[data-rail]").forEach(b => { b.classList.toggle("on", b.dataset.rail === id); b.setAttribute("href", "#/" + b.dataset.rail); }); }
+  /* 플랜 안에서만 보이는 레일 칸(일정 · 관리자 · 고객정보 · 고객 · 홍보 · 긴급 — app.js 가 planRail 로 넘긴다).
+     planId 가 없으면 모두 숨긴다. ids: 이 역할이 볼 수 있는 칸, cur: 지금 칸(강조) */
+  function setPlanRail(planId, ids, cur) {
+    let any = false;
+    app.querySelectorAll("[data-prail]").forEach(b => {
+      const show = !!planId && ids.includes(b.dataset.prail);
+      b.hidden = !show; any = any || show;
+      b.classList.toggle("on", show && b.dataset.prail === cur);
+      if (show) b.setAttribute("href", `#/plans/${planId}/${b.dataset.prail}`);
+    });
+    const sep = app.querySelector(".rail-sep"); if (sep) sep.hidden = !any;
+  }
   function setRailHref(id, href) { const b = app.querySelector(`[data-rail="${id}"]`); if (b) b.setAttribute("href", href); }
   function setTitle(t) { app.querySelector(".header .title").textContent = t || ""; document.title = (t ? t + " — " : "") + "야호트래블 플랜"; }
   function setPanel(title, html) {
@@ -131,7 +144,7 @@ Object.assign(window.Shell, (function () {
     return el;
   }
 
-  /** 머리줄 탭. tabs: [{id,label}], cur: 지금 탭, onTab(id) */
+  /** 머리줄 탭. tabs: [{id,label}], cur: 고른 탭, onTab(id) — 플랜 화면은 탭 대신 레일 칸(setPlanRail)을 쓴다 */
   function setTabs(tabs, cur, onTab) {
     tabHandler = onTab;
     const bar = app.querySelector(".tabs");
@@ -293,5 +306,5 @@ Object.assign(window.Shell, (function () {
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || 2400);
   }
 
-  return { mount, setRail, setRailHref, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, clearHome, setTitle, setPanel, view, freshView, setTabs, refreshRailFoot, toast, modal, closeModal, copyText, ck };
+  return { mount, setRail, setRailHref, setPlanRail, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, clearHome, setTitle, setPanel, view, freshView, setTabs, refreshRailFoot, toast, modal, closeModal, copyText, ck };
 })());

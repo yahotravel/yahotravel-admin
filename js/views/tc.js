@@ -1,25 +1,25 @@
 /**
  * @file js/views/tc.js
  * @description 참가자 화면 (TC · 고객) — 휴대폰에서 한 손으로 보는 것을 기준으로 만든다.
- *   플랜 탭(탭 줄은 app.js 가 그린다): 지금(모두) | 고객정보(TC) | 일정(모두) | 긴급 · 서류(모두)
- *     고객 안내 탭은 customer.js, 홍보물 탭은 promo.js.
+ *   플랜 안의 레일 칸(app.js 가 Shell.setPlanRail 로 켠다): 일정(모두) | 고객정보(TC) | 긴급 · 서류(모두)
+ *     고객 안내 칸은 customer.js, 홍보물 칸은 promo.js.
  *   고객으로 로그인하면 TC 할 일 · 내부 일정(task) · TC 전용 연락처 · TC 서류가 오지 않는다 (DB 함수 get_my_plans)
- *   - 지금(now): 실제 시각(JST)만 (시뮬레이션 없음) — 가장 가까운 일정 · 다음 이동 · 지도를 한 화면에. 수속 안내는 수속이 필요한 일정에만
- *   - 일정(schedule): 재생 막대 · 지도 · 전체 일정. 일정 줄마다 구글맵(이동은 길 안내) 버튼
+ *   - 일정(schedule): 재생 막대 · 지도 · plans 식 타임라인(Itin.timeline). 예전 「지금」 탭은 여기에 합쳤다 —
+ *     지금 일정(실제 시각 JST)을 타임라인에서 강조하고, 일정 줄을 누르면 그 아래에 수속 안내 · 공항/호텔 바로가기 · 서류 · 구글맵
  *   - 고객정보(people): 이름 · 전화(누르면 바로 걸기) · 객실 · 식이 · 비상연락 (여권번호는 관리자만 — TC 화면에 없음)
  *   - 긴급 · 서류(sos): 현장 서류 · 항공편 · 보험사 · 현지 전화 (+81 국제 번호로 바로 걸기)
  *   같은 정보를 여러 하위 화면에 겹쳐 싣지 않는다.
  *   TcView.render 는 화면을 떠날 때 부를 치우기 함수(타이머 · 위치 추적 · 지도 · 리스너)를 돌려준다.
  */
 window.TcView = (function () {
-  const { esc, icon, toMin, hhmm, dur, haversine, kindOf, dayColor, telHref, fmtDate, dirLink, mapsLink } = Shell;
+  const { esc, icon, toMin, hhmm, haversine, kindOf, telHref, fmtDate, dirLink, mapsLink } = Shell;
   const DAY = 1440;
   const TODO = {
     meet: "인원 · 여권 소지 확인", task: "여권 · 탑승권 · 수하물 확인", flight: "탑승구 앞 인원 확인 후 탑승",
     move: "출발 전 인원 · 짐 · 안전벨트 확인", visit: "주차 위치 · 다시 모이는 시간 공지 · 미끄럼 주의",
     meal: "식당 예약 · 인원 · 알레르기 확인", hotel: "체크인 · 객실 배정 · 식사 시간 안내", free: "다시 모이는 시간 · 장소 공지"
   };
-  /* 수속이 필요한 일정 (집결 · 공항 수속 · 항공 · 체크인 · 렌터카 인수 등) — 지금 탭에서 이런 일정에만 수속 안내를 붙인다 */
+  /* 수속이 필요한 일정 (집결 · 공항 수속 · 항공 · 체크인 · 렌터카 인수 등) — 일정 줄 세부에서 이런 일정에만 수속 안내를 붙인다 */
   const PROC_RE = /수속|심사|세관|체크인|체크아웃|인수|반납|집결|탑승/;
   const needsProc = it => ["meet", "task", "flight", "hotel"].includes(it.kind) || PROC_RE.test(it.title || "");
   function procText(it) {
@@ -38,42 +38,35 @@ window.TcView = (function () {
     const T = plan.itinerary;
     if (sub === "people") return people(el, plan);
     if (sub === "sos") return sos(el, plan);
-    sub = sub === "schedule" ? "schedule" : "now";
     if (!T.items || !T.items.length) { el.innerHTML = `<div class="empty">아직 일정이 없습니다</div>`; return; }
-    return live(el, plan, sub);
+    return live(el, plan);
   }
 
-  /* ---------- 지금 · 일정 지도 (시뮬레이션) ---------- */
-  function live(el, plan, sub) {
+  /* ---------- 일정: 재생 막대 · 지도 · 타임라인 (예전 「지금」 탭은 여기에 합쳤다) ----------
+   * 타임라인은 plans.iseohyun.com 과 같은 모양(Itin.timeline) — 지난 일정은 흐리게, 지금 일정(또는 오늘 밤 숙소)은 강조.
+   * 일정 줄을 누르면 그 시각으로 옮기고, 줄 아래에 그 일정의 장소 · 수속 안내 · 공항/호텔 바로가기 · 서류 · 구글맵을 펼친다. */
+  function live(el, plan) {
     const T = plan.itinerary, PL = T.places;
     const ITEMS = T.items.map((it, i) => ({ ...it, i, a: (it.d - 1) * DAY + toMin(it.s), b: (it.d - 1) * DAY + toMin(it.e) }));
-    const END = ITEMS[ITEMS.length - 1].b, NDAYS = T.dates.length;
+    const NDAYS = T.dates.length;
     const CUST = Store.isCustomer();
-    const NOW = sub === "now"; // 지금 탭: 시뮬레이션 없이 실제 시각(JST)만 — 가장 가까운 일정 · 다음 이동 · 지도를 한 화면에
-    // 일정 탭: 평소에는 지금 시각을 따라가고(live), 사용자가 이전 · 다음 · 날짜 · 재생을 누르면 그 시각을 보여 준다(sim).
+    // 평소에는 지금 시각을 따라가고(live), 사용자가 이전 · 다음 · 날짜 · 재생을 누르면 그 시각을 보여 준다(sim).
     //   고정(pin)하지 않으면 손을 뗀 뒤 설정한 초(기본 10초)가 지나면 다시 지금으로 돌아온다.
     //   재생: 일정마다 설정한 초(기본 3초)씩 머물며 다음 일정으로 — 재생 → ×2 → ×4 → 중지
     let st = { mode: "live", t: 0, pin: false, lvl: 0, lastAct: 0 };
+    let sel = null;   // 고른 일정(T.items 번호) — 그 줄 아래에 세부를 펼친다
     const ACT_EVENTS = ["pointerdown", "wheel", "keydown", "touchstart"];   // 손을 댔는지 알아보는 이벤트 — 떠날 때 거둔다
     const SPEEDS = [0, 1, 2, 4];
-    let playing = false, timer = null, liveTimer = null, gpsPos = null, gpsWatch = null, map = null;
+    let playing = false, timer = null, liveTimer = null, map = null;
     const cfg = () => { const c = Shell.readSettings ? Shell.readSettings() : {}; return { dwell: c.dwell || 3, snap: c.snapBack || 10 }; };
     const DOCS = (T.docs || []).filter(d => d && d.title && (!CUST || d.audience === "all"));
     // 일정 제목에 서류 제목의 첫 낱말(입국 · 세관 · 온천 · 방문 …)이 들어 있으면 그 서류를 바로 열 수 있게 한다
     const docsFor = it => DOCS.map((d, i) => [d, i]).filter(([d]) => { const k = d.title.split(/[\s·()]/)[0]; return k.length >= 2 && (it.title || "").includes(k); });
 
-    el.innerHTML = NOW ? `<div class="now2">
-        <div class="now-side">
-          <div class="now-clock"><span class="clock" id="clock"></span>
-            <button class="btn sm" id="gps" title="휴대폰 위치로 다음 장소까지 직선거리 계산">${icon("locate", "ic-14")} 내 위치</button></div>
-          <div class="card now-card" id="cur"></div>
-          <div class="card now-card" id="mv"></div>
-        </div>
-        <div id="map" class="now-map"></div></div>` : `
-      <div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
-    // 재생 막대(날짜 · 이전 · 재생 · 다음 · 지금 · 고정): PC는 지도 위 그대로, 휴대폰(960px 이하)만 헤더 설정 창(톱니) 안에. 헤더에 「지도 고정」(일정 탭)
+    el.innerHTML = `<div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
+    // 재생 막대(날짜 · 이전 · 재생 · 다음 · 지금 · 고정): PC는 지도 위 그대로, 휴대폰(960px 이하)만 헤더 설정 창(톱니) 안에. 헤더에 「지도 고정」
     const bar = document.createElement("div");   // 재생 막대를 잠시 담는 그릇 (막대 자체는 sbar — 설정 창으로 옮겨 다닌다)
-    if (!NOW) { bar.innerHTML = `<div class="card simbar2" id="simbar">
+    bar.innerHTML = `<div class="card simbar2" id="simbar">
         <div class="sb-title"><button class="sb-date" id="sb-date" title="날짜 바꾸기"></button><span class="sb-name" id="sb-name"></span></div>
         <div class="sb-btns">
           <button class="icon-btn" id="prev" title="이전 일정" aria-label="이전 일정">${icon("skip-back")}</button>
@@ -83,17 +76,17 @@ window.TcView = (function () {
           <button class="icon-btn" id="pin" title="고정 (안 하면 잠시 뒤 지금으로 돌아옴)" aria-label="고정">${icon("pin")}</button>
         </div>
         <div class="sb-days" id="sb-days" hidden>${T.dates.map((dt, i) => `<button data-d="${i + 1}">${esc(T.dateLabels[i] || dt)} · ${i + 1}일차</button>`).join("")}</div>
-      </div>`; }
-    const sbar = bar.firstElementChild || bar;
+      </div>`;
+    const sbar = bar.firstElementChild;
     const narrowQ = Shell.mq("drawer");
     function placeBar() {
-      if (NOW || !el.isConnected) return;
+      if (!el.isConnected) return;
       if (narrowQ.matches) { Shell.setHeaderExtra(sbar); if (sbar.parentElement === el) sbar.remove(); }
       else { Shell.setHeaderExtra(null); sbar.classList.remove("pop-extra"); const g = el.querySelector(".full-grid"); if (g && sbar.nextElementSibling !== g) g.before(sbar); }
     }
     placeBar();
     narrowQ.addEventListener("change", placeBar);
-    Shell.setMapFix(!NOW);
+    Shell.setMapFix(true);
 
     const $ = s => el.querySelector(s) || (sbar.matches(s) ? sbar : sbar.querySelector(s));
     function liveT() {
@@ -120,14 +113,12 @@ window.TcView = (function () {
       const cur = ITEMS.find(x => x.a <= t && t < x.b) || null;
       const next = ITEMS.find(x => x.a > t && (!cur || x.i > cur.i)) || null;
       const prev = [...ITEMS].reverse().find(x => x.b <= t) || null;
-      const nextMove = cur && (cur.kind === "move" || cur.kind === "flight") ? cur : ITEMS.find(x => x.a > t && (x.kind === "move" || x.kind === "flight")) || null;
-      let pos = null, frac = 0;
+      let pos = null;
       const at = x => x ? (x.kind === "move" ? x.to : x.place || x.to) : null;      // 일정이 끝난 곳
       const from = x => x ? (x.kind === "move" ? x.from : x.place || x.from) : null; // 일정이 시작하는 곳
       const onMap = p => p && PL[p] && !PL[p].offmap;
-      if (cur && cur.kind === "move") { frac = (t - cur.a) / (cur.b - cur.a); pos = along(cur, frac); }
-      else if (cur && cur.kind === "flight") frac = (t - cur.a) / (cur.b - cur.a);
-      else {
+      if (cur && cur.kind === "move") pos = along(cur, (t - cur.a) / (cur.b - cur.a));
+      else if (!cur || cur.kind !== "flight") {
         const ref = cur || prev, pid = ref ? at(ref) : null;
         pos = onMap(pid) ? PL[pid] : null;
         // 일정 사이(밤사이 · 자유시간 뒤)에 장소가 바뀌면: 앞 일정이 끝난 뒤 최대 30분 동안 경로를 따라 옮겨 간다
@@ -138,9 +129,8 @@ window.TcView = (function () {
           pos = t >= prev.b + win ? PL[b] : along({ from: pid, to: b }, (t - prev.b) / win);
         }
       }
-      return { cur, next, prev, nextMove, pos, frac };
+      return { cur, next, pos };
     }
-    const until = m => m <= 0 ? "지금" : `${dur(m)} 전`;
     const DOW = "일월화수목금토";
     const dateOf = t => { const x = new Date(Date.parse(T.dates[0] + "T00:00:00Z") + Math.floor(t / DAY) * 86400000); return `${String(x.getUTCMonth() + 1).padStart(2, "0")}/${String(x.getUTCDate()).padStart(2, "0")}(${DOW[x.getUTCDay()]})`; };
     // 공항 일정에 붙일 바로가기: 항공편 시각(운항 상태) · 위치 · e티켓
@@ -155,7 +145,6 @@ window.TcView = (function () {
       if (!et.length && !CUST) out.push(`<span class="chip off">${icon("file-text", "ic-14")} e티켓 미등록</span>`);
       return out.join("");
     }
-
     // 호텔 일정: 전화 (번호가 없으면 인터넷에서 찾아 연결) · 위치
     const hotelOf = it => it.kind === "hotel" && it.place && PL[it.place] ? it.place : null;
     function hotelLinks(it) {
@@ -165,92 +154,62 @@ window.TcView = (function () {
           : `<a class="chip" target="_blank" rel="noopener" href="${Shell.telSearch(p)}">${icon("phone", "ic-14")} 전화번호 찾기</a>`)
         + (p.lat ? `<a class="chip" target="_blank" rel="noopener" href="${mapsLink(p)}">${icon("map-pin", "ic-14")} ${esc(Shell.placeName(p))}</a>` : "");
     }
+    // 고른 일정 아래에 펼치는 세부 (예전 「지금」 탭의 카드 내용): 시각 · 장소 · 비고 · 수속 안내 · 바로가기 · 구글맵
+    function detail(it) {
+      const pl = PL[it.place], k = kindOf(it.kind);
+      const tgt = it.kind === "move" ? PL[it.to] : pl;
+      const docs = docsFor(it).filter(([d]) => !/e.?티켓|이티켓|항공권/i.test(d.title));
+      const proc = needsProc(it) ? procText(it) : "";
+      const chips = (isAirport(it) ? airportLinks(it) : "") + (hotelOf(it) ? hotelLinks(it) : "")
+        + docs.map(([d, i]) => `<button class="chip" data-doc="${i}">${icon("file-text", "ic-14")} ${esc(d.title)}</button>`).join("")
+        + (tgt && !tgt.offmap && !hotelOf(it) && !isAirport(it) ? `<a class="chip" target="_blank" rel="noopener" href="${it.kind === "move" ? dirLink(tgt) : mapsLink(tgt)}">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")} ${it.kind === "move" ? "구글맵 길 안내" : "구글맵"}</a>` : "");
+      return `<div class="meta">${icon(k[0], "ic-14")} <b>${esc(it.s)} – ${esc(it.e)}</b>${pl && !pl.offmap ? " · " + esc(Shell.placeName(pl)) : ""}${pl && pl.tbd ? " · " + esc(pl.tbd) : ""}</div>
+        ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ""}
+        ${proc ? `<div class="proc">${icon("check", "ic-14")} <b>수속</b> ${esc(proc)}</div>` : ""}
+        ${chips ? `<div class="chips">${chips}</div>` : ""}`;
+    }
 
-    /* 일정 목록: 자기 상자 안에서만 스크롤한다 (페이지는 건드리지 않음).
-       내용이 바뀔 때만 다시 그리고, 지금 일정이 바뀌면 상자 위쪽으로 올린다.
-       사용자가 상자를 만진 뒤 6초 동안은 따라가지 않는다. */
+    /* 타임라인: 자기 상자 안에서만 스크롤한다 (페이지는 건드리지 않음).
+       내용이 바뀔 때만 다시 그리고, 지금 일정이 바뀌면 상자 위쪽으로 올린다. 사용자가 상자를 만진 뒤 6초 동안은 따라가지 않는다. */
     function setList(box, html) {
       if (!box) return;
       if (!box._wired) {
         box._wired = true;
         const touch = () => { box._userAt = Date.now(); };
         ["wheel", "touchstart", "pointerdown", "keydown"].forEach(ev => box.addEventListener(ev, touch, { passive: true }));
+        // 너비가 바뀌면 글 줄바꿈으로 줄 높이가 달라진다 — 그래프를 다시 맞춘다
+        box._ro = new ResizeObserver(() => Itin.drawGraph(box)); box._ro.observe(box);
       }
-      if (box._html !== html) { box._html = html; box.innerHTML = html; }
-      const li = box.querySelector("li.now") || box.querySelector(".tl li:not(.past)");
-      const key = li ? li.dataset.item || li.textContent.slice(0, 20) : "";
+      if (box._html !== html) { box._html = html; box.innerHTML = html; Itin.drawGraph(box); wireDocs(box, plan); }
+      const row = box.querySelector(".ptl-row.now") || box.querySelector(".ptl-entry:not(.past)");
+      const key = row ? row.dataset.item || row.dataset.stay || "" : "";
       if (key === box._key || box.scrollHeight <= box.clientHeight + 2) { box._key = key; return; }
       if (box._userAt && Date.now() - box._userAt < 6000) return;
       box._key = key;
-      if (!li) return;
-      const top = li.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-      box.scrollTo({ top: Math.max(0, top - 36), behavior: playing ? "smooth" : "auto" });
+      if (!row) return;
+      const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      box.scrollTo({ top: Math.max(0, top - 60), behavior: playing ? "smooth" : "auto" });
     }
 
     function draw() {
       if (!el.isConnected) return dispose();
       const t = curT(), d = Math.min(NDAYS, Math.max(1, Math.floor(t / DAY) + 1)), tm = ((t % DAY) + DAY) % DAY;
-      const S = situation(t), here = gpsPos || S.pos;
-      if (!NOW) {
-        // 제목: mm/dd(요일) hh:mm 일정 제목 — 날짜를 누르면 날짜를 바꾼다
-        const it = S.cur || S.next;
-        $("#sb-date").textContent = `${dateOf(t)} ${hhmm(tm)}`;
-        $("#sb-name").textContent = it ? (S.cur ? "" : "다음 · ") + it.title : "일정 끝";
-        $("#simbar").classList.toggle("sim", st.mode === "sim");
-        const L = st.lvl;
-        $("#play").innerHTML = L === 0 ? icon("play") : L === 3 ? icon("stop") : `<b>×${SPEEDS[L + 1]}</b>`;
-        $("#play").title = L === 0 ? "재생" : L === 3 ? "중지" : `×${SPEEDS[L + 1]} 빠르게`;
-        $("#play").classList.toggle("on", L > 0);
-        $("#pin").classList.toggle("on", st.pin);
-        $("#tonow").classList.toggle("on", st.mode === "live");
-        $("#sb-days").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.d === d));
-      } else {
-        const L = liveT();
-        $("#clock").innerHTML = `${dateOf(L.t)} ${hhmm(L.min)} <span class="muted" style="font-size:13px">JST${L.t < 0 ? " · 출발 D-" + Math.ceil(-L.t / DAY) : L.t > END ? " · 행사 종료" : ""}</span>`;
-      }
-      const nowRef = { d: Math.floor(t / DAY) + 1, min: tm };
-      if (NOW) {
-        // 가장 가까운 일정: 지금 하는 일정, 없으면 곧 시작할 일정 (이동 · 항공은 아래 "다음 이동" 카드가 맡는다)
-        const isMv = x => x.kind === "move" || x.kind === "flight";
-        const cur = S.cur && !isMv(S.cur) ? S.cur : null;
-        const nx = cur || ITEMS.find(x => x.a > t && !isMv(x)) || null;
-        const proc = nx && needsProc(nx) ? procText(nx) : "";
-        const docs = nx ? docsFor(nx) : [];
-        // 첫 줄: 일정 제목 · n일차 배지 · (오른쪽) 남은 시간. 비고("확정 전 (안)" 등)는 지금 화면에 싣지 않는다
-        $("#cur").innerHTML = nx ? `<div class="now-head"><span class="big${Shell.ck(nx.title)}">${esc(nx.title)}</span><span class="badge p${dayColor(nx.d, T.dayPalette).p}">${esc(nx.d)}일차</span>
-            <span class="now-left">${cur ? "지금 · " + dur(cur.b - t) + " 남음" : until(nx.a - t)}</span></div>
-          <div class="meta">${icon(kindOf(nx.kind)[0], "ic-14")} <b style="color:var(--fg)">${esc(nx.s)} – ${esc(nx.e)}</b>${nx.place && PL[nx.place] ? " · " + esc(Shell.placeName(PL[nx.place])) : ""}</div>
-          ${cur ? `<div class="bar"><span style="width:${((t - cur.a) / (cur.b - cur.a) * 100).toFixed(1)}%"></span></div>` : ""}
-          ${proc ? `<div class="proc">${icon("check", "ic-14")} <b>수속</b> ${esc(proc)}</div>` : ""}
-          ${isAirport(nx) || hotelOf(nx) || docs.length ? `<div class="chips">${isAirport(nx) ? airportLinks(nx) : ""}${hotelOf(nx) ? hotelLinks(nx) : ""}${docs.filter(([d]) => !/e.?티켓|이티켓|항공권/i.test(d.title)).map(([d, i]) => `<button class="chip" data-doc="${i}">${icon("file-text", "ic-14")} ${esc(d.title)}</button>`).join("")}</div>` : ""}`
-          : `<div class="now-head"><span class="big">행사 종료 — 수고하셨습니다</span></div>`;
-        wireDocs($("#cur"), plan);
-        const mv = S.nextMove;
-        if (mv && mv.kind === "move") {
-          const to = PL[mv.to], moving = S.cur === mv;
-          // 거리(km) · 소요(min)는 안 적은 이동 일정도 있다 — 없으면 「—」
-          const km = typeof mv.km === "number" ? mv.km : null, left = km == null ? null : moving ? km * (1 - S.frac) : km;
-          const eta = moving ? mv.b - t : typeof mv.min === "number" ? mv.min : null, etaTxt = eta == null ? "—" : dur(eta);
-          const straight = here ? haversine(here, to) : null;
-          $("#mv").innerHTML = `<div class="now-head"><span class="big${Shell.ck(Shell.placeName(PL[mv.from]) + " → " + Shell.placeName(to))}">${esc(Shell.placeName(PL[mv.from]))} → ${esc(Shell.placeName(to))}</span>
-              <span class="now-left">${moving ? "이동 중" : until(mv.a - t)}</span></div>
-            <div class="meta">${icon("car", "ic-14")} ${moving ? "이동 중" : "다음 이동"} · ${mv.d !== d ? esc(mv.d) + "일차 " : ""}${esc(mv.s)} 출발</div>
-            ${mv.via ? `<div class="meta">${esc(Shell.placeName(PL[mv.via]))} 경유</div>` : ""}
-            <div class="stat-row">
-              <div class="stat"><div class="v">${left == null ? "—" : left.toFixed(left < 10 ? 1 : 0) + "km"}</div><div class="l">${moving ? "남은 거리" : "도로 거리"}</div></div>
-              <div class="stat"><div class="v">${moving ? hhmm(((mv.b % DAY) + DAY) % DAY) : etaTxt}</div><div class="l">${moving ? "도착 (" + etaTxt + ")" : "소요"}</div></div>
-              <div class="stat"><div class="v">${straight == null ? "—" : straight.toFixed(1) + "km"}</div><div class="l">${gpsPos ? "내 위치 직선" : "직선 거리"}</div></div></div>
-            <a class="btn primary sm" style="margin-top:8px" target="_blank" rel="noopener" href="${dirLink(to)}">${icon("navigation", "ic-14")} 구글맵 길 안내</a>`;
-        } else if (mv && mv.kind === "flight") {
-          $("#mv").innerHTML = `<div class="now-head"><span class="big${Shell.ck(mv.title)}">${esc(mv.title)}</span><span class="now-left">${S.cur === mv ? "비행 중" : until(mv.a - t)}</span></div>
-            <div class="meta">${icon("plane", "ic-14")} ${S.cur === mv ? "도착까지 " + dur(mv.b - t) : `${mv.d !== d ? esc(mv.d) + "일차 " : ""}${esc(mv.s)} – ${esc(mv.e)}`}</div>
-            ${S.cur === mv ? "" : `<div class="proc">${icon("check", "ic-14")} <b>수속</b> 탑승 수속은 출발 2시간 전부터 · 여권 · 탑승권</div>`}`;
-        } else $("#mv").innerHTML = `<div class="now-head"><span class="big">남은 이동 없음</span></div>`;
-      } else {
-        setList($("#all-days"), T.dates.map((_, i) => Itin.day(T, i + 1, { now: nowRef, links: true })).join(""));
-      }
+      const S = situation(t);
+      // 재생 막대 제목: mm/dd(요일) hh:mm 일정 제목 — 날짜를 누르면 날짜를 바꾼다
+      const it = S.cur || S.next;
+      $("#sb-date").textContent = `${dateOf(t)} ${hhmm(tm)}`;
+      $("#sb-name").textContent = it ? (S.cur ? "" : "다음 · ") + it.title : "일정 끝";
+      $("#simbar").classList.toggle("sim", st.mode === "sim");
+      const L = st.lvl;
+      $("#play").innerHTML = L === 0 ? icon("play") : L === 3 ? icon("stop") : `<b>×${SPEEDS[L + 1]}</b>`;
+      $("#play").title = L === 0 ? "재생" : L === 3 ? "중지" : `×${SPEEDS[L + 1]} 빠르게`;
+      $("#play").classList.toggle("on", L > 0);
+      $("#pin").classList.toggle("on", st.pin);
+      $("#tonow").classList.toggle("on", st.mode === "live");
+      $("#sb-days").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.d === d));
+      setList($("#all-days"), Itin.timeline(T, { t, sel, detail }));
       const nx = S.next;
-      map.update({ day: d, car: here ? { lat: here.lat, lon: here.lon } : null, focus: nx ? (nx.place || nx.to) : null });
+      map.update({ day: d, car: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, focus: nx ? (nx.place || nx.to) : null });
     }
 
     // 재생: 지금 일정의 시작 → 다음 일정의 시작을 (머무는 초 ÷ 배속) 동안 지나간다 — 이동 일정이면 그동안 차가 경로를 따라 움직인다
@@ -273,39 +232,29 @@ window.TcView = (function () {
     const stop = () => setLevel(0);
     function act() { st.lastAct = Date.now(); }
     function jump(t) { if (playing) stop(); st.mode = "sim"; st.t = t; act(); draw(); }
-    function dispose() { clearInterval(timer); clearInterval(liveTimer); if (gpsWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatch); }
+    function dispose() { clearInterval(timer); clearInterval(liveTimer); }
 
-    if (!NOW) {
-      const base = () => st.mode === "live" ? liveT().t : st.t;
-      $("#prev").onclick = () => { const t0 = base(), p = [...ITEMS].reverse().find(x => x.a < t0 - 1); if (p) jump(p.a); };
-      $("#next").onclick = () => { const t0 = base(), n = ITEMS.find(x => x.a > t0 + 1); if (n) jump(n.a); };
-      $("#play").onclick = () => setLevel((st.lvl + 1) % 4);
-      $("#tonow").onclick = () => { if (playing) stop(); st.mode = "live"; draw(); };
-      $("#pin").onclick = () => { st.pin = !st.pin; act(); draw(); Shell.toast(st.pin ? "고정 — 지금으로 돌아가지 않습니다" : `고정 해제 — ${cfg().snap}초 뒤 지금으로 돌아갑니다`); };
-      $("#sb-date").onclick = () => { $("#sb-days").hidden = !$("#sb-days").hidden; act(); };
-      $("#sb-days").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("#sb-days").hidden = true; const f = ITEMS.find(x => x.d === +b.dataset.d); if (f) jump(f.a); };
-      ACT_EVENTS.forEach(ev => { el.addEventListener(ev, act, { passive: true }); sbar.addEventListener(ev, act, { passive: true }); });
-    }
-    if (NOW) $("#gps").onclick = () => {
-      if (!navigator.geolocation) return Shell.toast("이 기기는 위치를 지원하지 않습니다");
-      if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; gpsPos = null; $("#gps").classList.remove("on"); draw(); return; }
-      gpsWatch = navigator.geolocation.watchPosition(p => { gpsPos = { lat: p.coords.latitude, lon: p.coords.longitude }; $("#gps").classList.add("on"); draw(); },
-        () => Shell.toast("위치를 가져오지 못했습니다 (권한 · 실내)"), { enableHighAccuracy: true, maximumAge: 30000 });
-    };
+    const base = () => st.mode === "live" ? liveT().t : st.t;
+    $("#prev").onclick = () => { const t0 = base(), p = [...ITEMS].reverse().find(x => x.a < t0 - 1); if (p) jump(p.a); };
+    $("#next").onclick = () => { const t0 = base(), n = ITEMS.find(x => x.a > t0 + 1); if (n) jump(n.a); };
+    $("#play").onclick = () => setLevel((st.lvl + 1) % 4);
+    $("#tonow").onclick = () => { if (playing) stop(); st.mode = "live"; draw(); };
+    $("#pin").onclick = () => { st.pin = !st.pin; act(); draw(); Shell.toast(st.pin ? "고정 — 지금으로 돌아가지 않습니다" : `고정 해제 — ${cfg().snap}초 뒤 지금으로 돌아갑니다`); };
+    $("#sb-date").onclick = () => { $("#sb-days").hidden = !$("#sb-days").hidden; act(); };
+    $("#sb-days").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("#sb-days").hidden = true; const f = ITEMS.find(x => x.d === +b.dataset.d); if (f) jump(f.a); };
+    ACT_EVENTS.forEach(ev => { el.addEventListener(ev, act, { passive: true }); sbar.addEventListener(ev, act, { passive: true }); });
+    // 일정 줄을 누르면: 고르고(세부를 펼침) 그 시각으로. 다시 누르면 접는다
     el.onclick = e => {
-      if (e.target.closest("a")) return;
-      const li = e.target.closest(".tl li[data-item]"); if (NOW || !li) return;
-      jump(ITEMS[+li.dataset.item].a);
+      if (e.target.closest("a, .chip, .ptl-detail")) return;
+      const row = e.target.closest(".ptl-entry[data-item]"); if (!row) return;
+      const i = +row.dataset.item;
+      if (sel === i) { sel = null; draw(); return; }
+      sel = i; jump(ITEMS[i].a);
     };
     map = TripMap.create($("#map"), { plan, onPick: (pid, a) => Shell.toast(a ? a.name : Shell.placeName(PL[pid])) });
     // 좁은 화면(지도 위 · 일정 아래): 재생 막대 · 지도 · 일정 상자가 한 화면에 들어가도록 일정 상자 높이를 맞춘다
     function fitList() {
       const sc = el.closest(".content");
-      if (NOW) { // 지도가 화면 아래 끝까지 — 카드 · 지도가 한 화면에 들어가게
-        const mb = el.querySelector("#map .map-body"); if (!mb || !sc || !el.isConnected) return;
-        const h = sc.getBoundingClientRect().bottom - mb.getBoundingClientRect().top - 16;
-        mb.style.height = Math.max(innerWidth > Shell.BP.nowStack ? 360 : 220, h) + "px"; return;
-      }
       const box = $("#all-days"), grid = el.querySelector(".full-grid");
       if (!box || !grid || !sc || !el.isConnected) return;
       // 넓은 화면(지도 · 일정 나란히) 또는 지도 고정을 끈 좁은 화면: 상자 높이를 자르지 않는다 (페이지째 스크롤)
@@ -314,12 +263,13 @@ window.TcView = (function () {
       box.style.maxHeight = Math.max(200, sc.clientHeight - gap - 12) + "px";
     }
     addEventListener("resize", fitList);
-    // 화면을 떠날 때: 창 · 문서에 건 것(크기 바뀜 · 화면 폭 기준 · 타이머 · 위치 추적 · 지도)을 거둔다.
+    // 화면을 떠날 때: 창 · 문서에 건 것(크기 바뀜 · 화면 폭 기준 · 타이머 · 지도 · 줄 높이 지켜보기)을 거둔다.
     // el 에 건 것(누름 · 손댐 알아보기)은 상자째 버려진다(화면마다 새 상자 — Shell.freshView). 그래도 손댐 알아보기는 함께 거둔다
     const oldDispose = dispose;
     dispose = function () {
       removeEventListener("resize", fitList); narrowQ.removeEventListener("change", placeBar);
       ACT_EVENTS.forEach(ev => el.removeEventListener(ev, act));
+      const box = $("#all-days"); if (box && box._ro) box._ro.disconnect();
       if (map) { map.destroy(); map = null; }
       oldDispose();
     };
@@ -328,7 +278,7 @@ window.TcView = (function () {
     let lastLive = 0;
     liveTimer = setInterval(() => {
       // 고정하지 않았으면 손을 뗀 뒤 설정한 초가 지나면 지금으로 돌아온다
-      if (!NOW && st.mode === "sim" && !playing && !st.pin && Date.now() - st.lastAct > cfg().snap * 1000) { st.mode = "live"; $("#sb-days").hidden = true; draw(); return; }
+      if (st.mode === "sim" && !playing && !st.pin && Date.now() - st.lastAct > cfg().snap * 1000) { st.mode = "live"; $("#sb-days").hidden = true; draw(); return; }
       if (st.mode === "live" && Date.now() - lastLive > 30000) { lastLive = Date.now(); draw(); }
     }, 1000);
     return dispose;

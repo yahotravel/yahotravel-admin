@@ -3,30 +3,34 @@
  * @description 주소(#/...)로 화면을 고르는 라우터와 로그인.
  *   로그인은 구글 계정만 — 따로 로그인 화면 없이 레일 아래 로그인 버튼이 바로 구글로 보낸다 (예전 주소 #/login 은 #/plans 로)
  *   #/plans                       플랜 목록 (레일 1)
- *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: admin(관리자) · now(지금) · people(고객정보) · schedule(일정) · customer(고객) · promo(홍보) · sos(긴급)
+ *   #/plans/<id>/<tab>/<sub>/...  플랜 상세 — tab: schedule(일정, 플랜의 첫 화면) · admin(관리자) · people(고객정보) · customer(고객) · promo(홍보) · sos(긴급)
+ *     탭 줄은 없다 — 플랜 안에 있을 때만 레일에 이 칸들이 나타난다(Shell.setPlanRail). 예전 「지금」(now)은 일정에 합쳤다(#/…/now → 일정)
  *   #/calendar[/<id>]             달력 (레일 2) — id 를 주면 그 플랜을 강조
  *   #/map[/<id>]                  지도 (레일 3) · #/map/g/<연 또는 연-월> 은 그 기간 플랜을 한꺼번에
  *   #/events[/<YYYY-MM>]          행사 (레일 4)
  *   #/settings                    설정 페이지 (레일 아래 톱니) — 「돌아가기」는 들어오기 전 화면으로
  *   볼 수 있는 플랜: 관리자 · 내부직원 = 전체 / TC = 배정된 플랜 / 고객 = 본인이 참가한 플랜 (DB 권한이 판단)
- *   볼 수 있는 탭:   관리자 · 내부직원 = 전부 / TC = 관리자 빼고 전부 / 고객 = 지금 · 고객 · 홍보 · 긴급 (tabsFor)
+ *   볼 수 있는 칸:   관리자 · 내부직원 = 전부 / TC = 관리자 빼고 전부 / 고객 = 일정 · 고객 · 홍보 · 긴급 (tabsFor)
  *   화면이 치우기 함수를 돌려주면 keep() 이 맡았다가 다음 화면으로 갈 때 부른다(타이머 · 리스너 · 임시 주소 정리).
  *   화면마다 그릴 상자(el)를 새로 만들어 넘긴다(Shell.freshView) — 화면은 기다린 뒤 el.isConnected 로 아직 자기 차례인지 확인한다.
  *   플랜 자료는 전역에 두지 않고 화면 함수에 plan 을 넘긴다(일정은 plan.itinerary).
  */
 window.App = (function () {
   const { esc, icon } = Shell;
-  const TABS = { admin: "관리자", now: "지금", people: "고객정보", schedule: "일정", customer: "고객", promo: "홍보", sos: "긴급" };
+  // 플랜 안에서만 보이는 레일 칸 (차례대로)
+  const PLAN_RAIL = [
+    { id: "schedule", icon: "clock", label: "일정" }, { id: "admin", icon: "shield", label: "관리자" }, { id: "people", icon: "users", label: "고객정보" },
+    { id: "customer", icon: "user", label: "고객" }, { id: "promo", icon: "file-text", label: "홍보" }, { id: "sos", icon: "alert", label: "긴급", cls: "sos" }];
   const ROLE_LABEL = { admin: "관리자", staff: "내부직원", tc: "인솔자 (TC)", customer: "고객" };
   let planCache = new Map(), dispose = null, seq = 0, backHash = "#/plans";   // planCache: 주소의 id → 플랜 (Map — 주소에 무엇이 와도 그 이름으로만 찾는다) · backHash: 설정 페이지의 「돌아가기」 = 들어오기 전 화면
 
   function tabsFor(role) {
-    if (["admin", "staff"].includes(role)) return ["admin", "now", "people", "schedule", "customer", "promo", "sos"];
-    if (role === "tc") return ["now", "people", "schedule", "customer", "promo", "sos"];
-    if (role === "customer") return ["now", "customer", "promo", "sos"];
+    if (["admin", "staff"].includes(role)) return ["schedule", "admin", "people", "customer", "promo", "sos"];
+    if (role === "tc") return ["schedule", "people", "customer", "promo", "sos"];
+    if (role === "customer") return ["schedule", "customer", "promo", "sos"];
     return [];
   }
-  const OLD_TC = { now: "now", schedule: "schedule", people: "people", sos: "sos" };   // 예전 주소 #/plans/<id>/tc/<sub>
+  const OLD_TC = { now: "schedule", schedule: "schedule", people: "people", sos: "sos" };   // 예전 주소 #/plans/<id>/tc/<sub>
 
   function railFoot() {
     const s = Store.state();
@@ -43,7 +47,7 @@ window.App = (function () {
 
   async function start() {
     Shell.mount({ rail: [{ id: "plans", icon: "list", label: "플랜" }, { id: "calendar", icon: "calendar", label: "달력" }, { id: "map", icon: "map", label: "지도" }, { id: "events", icon: "flag", label: "행사" }],
-      railFoot, settingsExtra, settingsPage: true,
+      planRail: PLAN_RAIL, railFoot, settingsExtra, settingsPage: true,
       onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); pop.classList.remove("open"); Shell.refreshRailFoot(); route(); }) });
     document.addEventListener("click", async e => {
       const b = e.target.closest("[data-app]"); if (!b) return;
@@ -82,6 +86,7 @@ window.App = (function () {
     if (s.mode === "live" && !tabsFor(s.role).length) return noStaff(el, s);
     const top = parts[0] || "plans";
     Shell.setRail(top);
+    Shell.setPlanRail(null);   // 플랜 화면이면 plan() 이 다시 켠다
     Shell.setTabs([]);
     Shell.setHeaderExtra(null); Shell.setMapFix(false); Shell.setPrefetch(null);   // 화면마다 새로 (일정 탭이 재생 막대 · 지도 고정을 다시 건다)
     if (top !== "settings") backHash = location.hash || "#/plans";
@@ -105,18 +110,19 @@ window.App = (function () {
   }
 
   async function plan(el, [id, tab, sub, ...rest], my) {
-    if (tab === "tc") { location.replace(`#/plans/${id}/${OLD_TC[sub] || "now"}`); return; }
-    // 지도가 있는 탭(일정 · 지금)은 일본 지도 자료(data/japan.js)를 플랜 자료와 같이 받기 시작한다 — 차례로 기다리지 않게
-    if (tab === "schedule" || tab === "now") TripMap.ready();
+    if (tab === "tc") { location.replace(`#/plans/${id}/${OLD_TC[sub] || "schedule"}`); return; }
+    if (tab === "now") { location.replace(`#/plans/${id}/schedule`); return; }   // 예전 「지금」 → 일정
+    // 지도가 있는 일정은 일본 지도 자료(data/japan.js)를 플랜 자료와 같이 받기 시작한다 — 차례로 기다리지 않게
+    if (!tab || tab === "schedule") TripMap.ready();
     if (!planCache.has(id)) planCache.set(id, await Store.getPlan(id));
     if (my !== seq) return;
     const p = planCache.get(id);
     const allowed = tabsFor(Store.role());
-    // 플랜에 들어오면 기본은 일정 탭 (일정 탭이 없는 고객은 지금 탭)
-    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/${allowed.includes("schedule") ? "schedule" : "now"}`); return; }
+    // 플랜에 들어오면 기본은 일정
+    if (!allowed.includes(tab)) { location.replace(`#/plans/${id}/schedule`); return; }
     Shell.setTitle(p.title);
     Shell.setPrefetch({ run: cb => Offline.prefetchPlan(id, cb), status: () => Offline.status(id) });   // 설정 창 「미리 받기」
-    Shell.setTabs(allowed.map(t => ({ id: t, label: TABS[t], cls: t === "sos" ? "sos" : "" })), tab, t => { location.hash = `#/plans/${id}/${t}`; });
+    Shell.setRail(""); Shell.setPlanRail(id, allowed, tab);   // 탭 줄 대신 레일
     const list = await Store.listPlans();
     if (my !== seq) return;   // 목록을 기다리는 사이 다른 화면으로 넘어갔다 — 늦게 온 이 화면이 지금 화면을 덮지 않게
     // 왼쪽 목록에서 지금 보는 플랜은 테두리로 강조 (따로 「이 플랜」 칸은 두지 않는다)

@@ -2,6 +2,7 @@
  * @file js/views/calendar.js
  * @description 달력 화면(레일 「달력」 · #/calendar[/<id>]) — 한 해를 주(가로) × 요일(세로) 칸으로 그리고,
  *   플랜 기간을 칸마다 플랜 대표색으로 칠해 대표 이름을 한 글자씩 쓴다.
+ *   휴대폰(560px 이하)에서는 돌리지 않고 반년씩 두 줄로 — 요일 글자 없이, 월은 숫자만, 칸은 정사각형으로 폭을 꽉 채운다.
  *   한국 · 일본 공휴일 표시와 플랜 이름은 켜고 끌 수 있다(이 브라우저에 기억). #/calendar/<id> 로 열면 그 플랜을 강조하고 아래에 요약을 보여 준다.
  *   같이 쓰는 것: 플랜 트리 · 3줄 요약(overview.js), 공휴일 자료(data/holidays-kr.js · holidays-jp.js), 공통 도구 · 화면 뼈대(util.js · shell.js).
  *   내보내는 것: CalendarView.render(el, { planId }) · yearFrame(1년 보기 뼈대 — 행사 화면도 쓴다) · holMark(공휴일 칸 글자 — 행사 화면도 쓴다)
@@ -36,7 +37,7 @@ window.CalendarView = (function () {
       el.querySelector("#yg-list").innerHTML = grids();
     };
     if (!sel) return;
-    if (ctx.planId) el.querySelector(`.yg-c.sel`)?.scrollIntoView({ block: "nearest" });
+    if (ctx.planId) [...el.querySelectorAll(`.yg-c.sel`)].find(c => c.offsetParent)?.scrollIntoView({ block: "nearest" });
     // 일자별 요약은 플랜 전체를 읽어야 있다 — 다 읽으면 요약 아래에 덧붙인다
     Store.getPlan(sel.id).then(full => {
       const box = el.querySelector("#yg-days"); if (!box || !box.isConnected) return;
@@ -116,7 +117,7 @@ window.CalendarView = (function () {
     const byDay = new Map();   // 날짜 → 그날 플랜들
     inYear.forEach(p => { for (let d = parse(p.start_date); d <= parse(p.end_date); d = new Date(d.getTime() + DAY)) { const k = iso(d); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(p); } });
     const tIso = iso(today());
-    const grid = yearFrame(y, 0, 11, true, (d, k, pos) => {
+    const cell = (d, k, pos) => {
       const ps = byDay.get(k) || [];
       // 겹치는 날은 고른 플랜이 있으면 그 플랜, 아니면 늦게 출발한 플랜 색
       const top = ps.find(q => q.id === selId) || ps[ps.length - 1];
@@ -133,7 +134,12 @@ window.CalendarView = (function () {
       return top
         ? `<a class="${cls}" href="#/calendar/${top.id}"${hol} style="${pos};background-color:${planColor(top).mid}" title="${esc(tip)}" aria-label="${esc(tip)}">${mk}</a>`
         : `<i class="${cls}"${hol} style="${pos}" title="${esc(tip)}">${mk}</i>`;
-    }, (mm, pos) => `<span class="yg-m" style="${pos}">${mm + 1}월</span>`);
+    };
+    // 넓은 화면: 1년을 한 줄로(요일 글자 월 · 수 · 금, 「1월」). 휴대폰(560px 이하): 돌리지 않고 반년(1 ~ 6월 · 7 ~ 12월)씩 두 줄로,
+    // 요일 글자 없이 월은 숫자만, 칸은 정사각형으로 폭을 꽉 채운다. 둘 다 그려 두고 화면 폭으로 고른다(css .yg-full · .yg-half)
+    const mFull = (mm, pos) => `<span class="yg-m" style="${pos}">${mm + 1}월</span>`, mNum = (mm, pos) => `<span class="yg-m" style="${pos}">${mm + 1}</span>`;
+    const grid = `<div class="yg-full">${yearFrame(y, 0, 11, true, cell, mFull)}</div>`
+      + `<div class="yg-half">${yearFrame(y, 0, 5, false, cell, mNum)}${yearFrame(y, 6, 11, false, cell, mNum)}</div>`;
     const legend = inYear.map(p => `<a class="${p.id === selId ? "on" : ""}" href="#/calendar/${p.id}"><i class="pdot" style="background:${planColor(p).mid}"></i>${esc(summaryLines(p)[0])}</a>`).join("");
     return `<section class="yg">
         <div class="yg-head"><b>${y}년</b><span class="muted">플랜 ${inYear.length}개 · 여행 ${byDay.size}일</span>

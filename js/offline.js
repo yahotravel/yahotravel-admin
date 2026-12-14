@@ -26,7 +26,7 @@ window.Offline = (function () {
   /* 그 플랜의 지도가 처음 열릴 때 요청하는 도로 칸의 범위들 — 지도가 그릴 때와 같은 계산으로 구한다.
    * (받는 범위가 지도가 요청하는 범위보다 좁으면 통신 없는 곳에서 가장자리 도로가 빠진다.
    *  예전에는 일정 범위에 사방 0.2°만 더해 받았는데, 지도는 화면 밖 반 화면까지 요청한다)
-   *   main(고속 · 국도): ① 일정 지도(「일정」 · 「지금」 탭)의 첫 화면 — TripMap.firstRange(일정 범위, fitBox)
+   *   main(고속 · 국도): ① 일정 지도(「일정」 화면)의 첫 화면 — TripMap.firstRange(일정 범위, fitBox)
    *                      ② 지도 화면(레일 「지도」)의 확대 지도 — 도도부현 전체 범위로 먼저 받고(MapView.prefBox) 방문 시정촌 범위로 그린다(zoomBounds)
    *                      화면 모양은 지도마다 휴대폰에서 실제로 갖는 상자로 잰다(TripMap.FIRST_BOXES · MapView.ZOOM_BOXES)
    *   detail(주요지방도): 일정 지도를 TripMap.DETAIL_ZOOM 배 넘게 확대했을 때만 그린다 — 첫 화면 안에서 확대하면 요청하게 되는 칸.

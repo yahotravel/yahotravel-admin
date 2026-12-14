@@ -1,60 +1,135 @@
 /**
  * @file js/itinerary.js
  * @description 일정 자료(itinerary) 공용 — 일정 목록 그리기와 저장 전 검사.
- *   Itin.day(T, d, { now, links }) → 일정 자료 T 의 d 일차 타임라인 HTML (일정 탭 tc.js 가 쓴다).
- *     now: { d, min } 이면 지난 일정 · 지금 일정을 표시한다. links: 줄마다 구글맵(이동은 길 안내) 단추.
- *     일정 탭은 직원 · TC 만 본다(app.js tabsFor) — 고객용으로 줄을 거르는 일은 여기서 하지 않는다.
+ *   Itin.timeline(T, { t, sel, detail }) → 일정 자료 T 전체의 타임라인 HTML (plans.iseohyun.com 과 같은 모양 — 일정 화면 tc.js 가 쓴다).
+ *   Itin.drawGraph(상자) → 그린 타임라인 위에 갈래 그래프를 줄 위치에 맞춰 그린다 (너비가 바뀌면 다시 부른다).
+ *     고객은 DB 함수 get_my_plans 가 내부 일정(task)을 빼고 주므로 여기서 줄을 거르지 않는다.
  *   Itin.check(T) → 저장하면 화면이 멈출 곳을 적은 글 목록 (비었으면 통과) — 관리자 › 일정 자료가 저장 전에 부른다.
  */
 window.Itin = (function () {
-  const { esc, icon, toMin, dayColor, KIND, kindOf, kindClass } = Shell;
+  const { esc, icon, toMin, KIND } = Shell;
 
-  function dayHead(T, d) {
-    const c = dayColor(d, T.dayPalette), info = T.days[d - 1];
-    return `<div class="day-head"><span class="day-dot" style="background:${c.fill};color:${c.ink}">${d}</span>
-      <div><b>${d}일차 · ${esc(T.dateLabels[d - 1])}</b><div class="muted" style="font-size:13px">${esc(info.summary)}</div></div></div>`;
+  /* ---------- 일정 타임라인 (plans.iseohyun.com 의 타임라인과 같은 모양) ----------
+   * 날짜가 바뀌면 「12/11(금) · 1일차 · 5개」 줄, 일정은 갈래 세로선 위의 점, 그날 밤 숙소는 날짜 사이에 「🛏 상호」 줄.
+   * 갈래는 둘뿐: 가까운 곳을 오간 일정은 한 구간으로 묶고, 길게 옮겨 간 곳에서만 다른 갈래로 건너간다(git 기록 그래프처럼).
+   * 구간 이름(지역 묶음 T.areas 의 이름)은 그 구간 옆에 세로로 한 번 적는다.
+   * 줄은 보통 흐름으로 놓고(글이 길면 줄이 높아진다), 그래프는 그린 뒤 줄 위치를 재서 겹친다(Itin.drawGraph).
+   * timeline(T, o): o.t = 여행 첫날 0시부터 지금까지(분, 일정 화면의 지금 · 재생 시각) — 지난 일정 흐리게 · 지금 일정 강조
+   *                 o.sel = 고른 일정 번호(T.items 안) — 그 줄 아래에 o.detail(it) 이 돌려준 내용을 펼친다 */
+  const DAYM = 1440, LANE_GAP = 34, PAD_L = 12, PAD_R = 22, AREA_DX = 13, DOT_R = 6, NIGHT_FROM = 22 * 60;
+  const WEEK = "일월화수목금토";
+  function dayLabel(iso) {
+    const [y, m, d] = String(iso || "").split("-").map(Number);
+    if (!y || !m || !d) return iso || "";
+    return `${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}(${WEEK[new Date(y, m - 1, d).getDay()]})`;
   }
-
-  function mealsLine(T, d) {
-    const info = T.days[d - 1];
-    const hotel = info.hotel ? T.places[info.hotel] : null;
-    return `<div class="muted" style="font-size:13px;margin:6px 0 0 4px;display:flex;flex-wrap:wrap;gap:4px 14px">
-      <span>${icon("utensils", "ic-14")} 조 ${esc(info.meals[0])} · 중 ${esc(info.meals[1])} · 석 ${esc(info.meals[2])}</span>
-      <span>${icon("bed", "ic-14")} ${hotel ? esc(Shell.placeName(hotel)) : "귀국"}</span></div>`;
-  }
-
-  function day(T, d, o) {
-    o = o || {};
-    const its = T.items.filter(it => it.d === d);
-    const rows = its.map(it => {
-      const k = kindOf(it.kind);
-      let cls = kindClass(it.kind);
-      if (o.now && o.now.d === d) {
-        if (toMin(it.e) <= o.now.min) cls += " past";
-        else if (toMin(it.s) <= o.now.min) cls += " now";
-      } else if (o.now && o.now.d > d) cls += " past";
-      const extra = [];
-      // 소요 시간(min)을 안 적은 이동도 있다 — 없으면 거리만
-      if (it.kind === "move" && it.km) extra.push(`약 ${it.km}km${typeof it.min === "number" ? " · " + Shell.dur(it.min) : ""}${it.via ? " · " + Shell.placeName(T.places[it.via]) + " 경유" : ""}`);
-      const pl = it.place ? T.places[it.place] : null;
-      // 들르는 곳의 상호 (기본 일본어 — 설정 「상호 표기」)
-      if (pl && it.kind !== "move" && !pl.offmap) { const n = Shell.placeName(pl); if (n && n !== it.title) extra.push(n); }
-      if (pl && pl.tbd) extra.push(pl.tbd);
-      if (it.note) extra.push(it.note);
-      // TC: 장소마다 구글맵 (이동은 길 안내)
-      let link = "";
-      if (o.links) {
-        const tgt = it.kind === "move" ? T.places[it.to] : pl;
-        if (tgt && !tgt.offmap) link = `<a class="tl-link" target="_blank" rel="noopener" href="${it.kind === "move" ? Shell.dirLink(tgt) : Shell.mapsLink(tgt)}" title="구글맵">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")}${it.kind === "move" ? "길안내" : "지도"}</a>`;
+  // 일정이 찍히는 장소: 이동은 도착지, 나머지는 장소
+  const spotOf = it => it.kind === "move" ? it.to : it.place;
+  // 구간 나누기 — plans 의 areaGroups 와 같은 규칙: 지역 묶음(T.areas)에 든 장소는 그 이름끼리, 그 밖은 거리로
+  // (여행 전체 크기의 ¼, 1.5 ~ 20km 안이면 같은 구간). 위치가 없는 일정은 앞 구간(맨 앞이면 뒤 구간)을 따른다
+  function areaGroups(T) {
+    const PL = T.places || {}, its = T.items;
+    const pt = it => { const p = PL[spotOf(it)]; return p && !p.offmap && typeof p.lat === "number" ? p : null; };
+    const areaName = it => { const id = spotOf(it); const a = (T.areas || []).find(x => (x.places || []).includes(id)); return a ? a.name : null; };
+    const pts = its.map(pt).filter(Boolean);
+    let extent = 0;
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) extent = Math.max(extent, Shell.haversine(pts[i], pts[j]));
+    const limit = Math.min(20, Math.max(1.5, extent / 4));
+    const groups = [], idx = [];
+    for (const it of its) {
+      const p = pt(it), manual = areaName(it) || undefined, cur = groups[groups.length - 1];
+      if (!p && !manual) { idx.push(cur ? groups.length - 1 : -1); continue; }
+      let same = false;
+      if (cur && (cur.n > 0 || cur.manual)) {
+        if (manual || cur.manual) same = manual === cur.manual;
+        else same = Shell.haversine(cur, p) <= limit;
       }
-      return `<li class="${cls}" data-item="${T.items.indexOf(it)}">
-        <span class="time ${it.kind === "move" || it.kind === "flight" ? "span" : ""}"><span class="ts">${esc(it.s)}</span><span class="sep">–</span><span class="te">${esc(it.e)}</span></span>
-        <span class="pip" style="border-color:${dayColor(d, T.dayPalette).mid}"></span>
-        <span class="what"><span class="t${Shell.ck(it.title)}">${icon(k[0], "ic-14")} ${esc(it.title)}</span>
-
-          ${extra.length ? `<div class="n${Shell.ck(extra.join(" · "))}">${extra.map(esc).join(" · ")}</div>` : ""}</span>${link}</li>`;
-    }).join("");
-    return `<section data-day="${d}">${dayHead(T, d)}<ul class="tl">${rows}</ul>${mealsLine(T, d)}</section>`;
+      if (!same) groups.push({ manual, lat: 0, lon: 0, n: 0, names: [] });
+      const g = groups[groups.length - 1];
+      if (p) { g.lat = (g.lat * g.n + p.lat) / (g.n + 1); g.lon = (g.lon * g.n + p.lon) / (g.n + 1); g.n += 1; }
+      idx.push(groups.length - 1);
+    }
+    if (!groups.length) return its.map(() => ({ group: 0, area: "" }));
+    return idx.map(i => { const g = i < 0 ? 0 : i; return { group: g, area: groups[g].manual || "" }; });
+  }
+  // 지금 강조할 것 (plans 와 같은 규칙, 이 앱은 끝 시각이 있어 먼저 「지금 하는 일정」):
+  //   지금 하는 일정 → 없으면 그날 시작 시각이 지난 마지막 일정. 단 그 일정이 22시 전에 시작했고 지금이 22시를 넘었으면 그날 밤 숙소.
+  //   그날 아직 시작한 일정이 없으면(아침) 지난밤 숙소.
+  function nowOf(T, ITEMS, t) {
+    if (t == null || t < 0 || t >= T.dates.length * DAYM) return {};
+    const d = Math.floor(t / DAYM) + 1, tm = t - (d - 1) * DAYM;
+    const cur = ITEMS.find(x => x.a <= t && t < x.b);
+    if (cur) return { item: cur.i };
+    let last = null; for (const x of ITEMS) if (x.d === d && x.a <= t) last = x;
+    const stayOn = n => (T.days[n - 1] || {}).hotel ? n : null;
+    if (tm >= NIGHT_FROM && (!last || last.a - (d - 1) * DAYM < NIGHT_FROM) && stayOn(d)) return { stay: d };
+    if (!last) return stayOn(d - 1) ? { stay: d - 1 } : {};
+    return { item: last.i };
+  }
+  function timeline(T, o) {
+    o = o || {};
+    const PL = T.places || {};
+    const ITEMS = T.items.map((it, i) => ({ ...it, i, a: (it.d - 1) * DAYM + toMin(it.s), b: (it.d - 1) * DAYM + toMin(it.e) }));
+    const G = areaGroups(T);
+    let lane = 0;
+    const lanes = G.map((g, i) => { if (i > 0 && g.group !== G[i - 1].group) lane = 1 - lane; return lane; });
+    const gutter = PAD_L + PAD_R + (lanes.includes(1) ? LANE_GAP : 0);
+    const now = nowOf(T, ITEMS, o.t);
+    const rows = [];
+    ITEMS.forEach((it, k) => {
+      if (k === 0 || ITEMS[k - 1].d !== it.d) {
+        const n = ITEMS.filter(x => x.d === it.d).length;
+        rows.push(`<div class="ptl-row ptl-date" data-day="${it.d}"><span class="ptl-dlab">${esc(dayLabel(T.dates[it.d - 1]))} <span class="ptl-cnt">· ${it.d}일차 · ${n}개</span></span></div>`);
+      }
+      const pl = PL[it.place], mv = it.kind === "move" || it.kind === "flight";
+      const past = o.t != null && it.b <= o.t && now.item !== it.i;
+      const cls = `ptl-row ptl-entry${past ? " past" : ""}${now.item === it.i ? " now" : ""}${o.sel === it.i ? " sel" : ""}`;
+      // 시각: 이동 · 항공은 출발(왼쪽) 아래 줄에 「~도착」(오른쪽), 나머지는 시작 시각
+      const time = mv ? `<span class="ptl-time ptl-range"><span>${esc(it.s)}</span><span class="ptl-tend">~${esc(it.e)}</span></span>` : `<span class="ptl-time">${esc(it.s)}</span>`;
+      let title;
+      if (mv) {
+        // 교통: 종류 그림 · 경로(굵게) · 아래 줄에 거리 · 시간 · 경유(흐리게)
+        const route = it.kind === "move" && it.from && it.to ? `${Shell.placeName(PL[it.from])} → ${Shell.placeName(PL[it.to])}` : it.title;
+        const sub = [it.kind === "move" && route !== it.title ? it.title : "", it.km ? `약 ${it.km}km` : "", typeof it.min === "number" ? Shell.dur(it.min) : "", it.via ? Shell.placeName(PL[it.via]) + " 경유" : ""].filter(Boolean).join(" · ");
+        title = `<span class="ptl-title ptl-tr">${icon(it.kind === "flight" ? "plane" : "car", "ic-14")}<span class="ptl-trtxt"><span class="ptl-trroute">${esc(route)}</span>${sub ? `<span class="ptl-trsub">${esc(sub)}</span>` : ""}</span></span>`;
+      } else {
+        const where = pl && !pl.offmap ? Shell.placeName(pl) : "";
+        title = `${it.kind === "meal" ? icon("utensils", "ic-14 ptl-meal") : ""}<span class="ptl-title">${esc(it.title)}${where && where !== it.title ? `<span class="ptl-place">${esc(where)}</span>` : ""}</span>`;
+      }
+      rows.push(`<div class="${cls}" data-item="${it.i}" data-lane="${lanes[k]}" data-group="${G[k].group}" data-area="${esc(G[k].area)}"><button type="button" class="ptl-ebtn" aria-pressed="${o.sel === it.i}">${time}<span class="ptl-line"></span>${title}</button></div>`);
+      if (o.sel === it.i && o.detail) rows.push(`<div class="ptl-row ptl-detail">${o.detail(it)}</div>`);
+      // 그날 마지막 일정 뒤: 그날 밤 숙소
+      const next = ITEMS[k + 1];
+      if (!next || next.d !== it.d) {
+        const h = (T.days[it.d - 1] || {}).hotel, hp = h && PL[h];
+        if (hp) rows.push(`<div class="ptl-row ptl-stay${now.stay === it.d ? " now" : ""}" data-stay="${it.d}"><span class="ptl-staybtn" title="${esc(dayLabel(T.dates[it.d - 1]))} 밤">${icon("bed", "ic-14")}<span class="ptl-stayname">${esc(Shell.placeName(hp))}</span></span></div>`);
+      }
+    });
+    return `<div class="ptl" data-ptl style="--ptl-gutter:${gutter}px"><svg class="ptl-graph" aria-hidden="true"></svg>${rows.join("")}</div>`;
+  }
+  // 그래프(갈래 선 · 점 · 구간 이름)를 줄 위치에 맞춰 그린다 — 줄을 그린 뒤, 너비가 바뀌어 줄 높이가 달라질 때마다 다시 부른다
+  function laneSwitch(ax, ay, bx, by) {
+    const r = Math.abs(bx - ax) / 2, dir = bx > ax ? 1 : -1;
+    const y0 = Math.max(ay, Math.min((ay + by) / 2 - r, by - 2 * r));
+    return `M${ax},${ay}V${y0}A${r},${r} 0 0 ${dir > 0 ? 0 : 1} ${ax + dir * r},${y0 + r}A${r},${r} 0 0 ${dir > 0 ? 1 : 0} ${bx},${y0 + 2 * r}V${by}`;
+  }
+  function drawGraph(root) {
+    const box = root && root.querySelector("[data-ptl]"); if (!box) return;
+    const svg = box.querySelector(".ptl-graph"), gutter = parseFloat(box.style.getPropertyValue("--ptl-gutter")) || PAD_L + PAD_R;
+    const laneX = l => PAD_L + l * LANE_GAP;
+    const pts = [...box.querySelectorAll(".ptl-entry")].map(r => ({
+      x: laneX(+r.dataset.lane), y: r.offsetTop + Math.min(r.offsetHeight, 40) / 2, lane: +r.dataset.lane, group: r.dataset.group, area: r.dataset.area,
+      on: r.classList.contains("sel"), now: r.classList.contains("now") }));
+    const H = box.offsetHeight;
+    svg.setAttribute("width", gutter); svg.setAttribute("height", H);
+    let out = "";
+    // 같은 구간이 이어지는 동안 그 옆에 구간 이름을 세로로 한 번 (왼쪽 갈래면 오른쪽에, 오른쪽 갈래면 왼쪽에 — 늘 두 갈래 사이)
+    const spans = [];
+    pts.forEach((p, i) => { const last = spans[spans.length - 1]; if (last && i > 0 && pts[i - 1].group === p.group) last.y2 = p.y; else spans.push({ area: p.area, x: p.x, y1: p.y, y2: p.y }); });
+    spans.forEach(s => { if (!s.area) return; const x = s.x <= laneX(0) ? s.x + AREA_DX : s.x - AREA_DX, y = (s.y1 + s.y2) / 2; out += `<text class="ptl-area" x="${x}" y="${y}" transform="rotate(90 ${x} ${y})">${esc(s.area)}</text>`; });
+    pts.slice(1).forEach((b, i) => { const a = pts[i]; out += `<path class="ptl-seg${a.on || b.on ? " on" : ""}" d="${a.x === b.x ? `M${a.x},${a.y}V${b.y}` : laneSwitch(a.x, a.y, b.x, b.y)}"/>`; });
+    pts.forEach(p => { out += `<line class="ptl-conn${p.on ? " on" : ""}" x1="${p.x + DOT_R + 2}" x2="${gutter}" y1="${p.y}" y2="${p.y}"/><circle class="ptl-dot${p.on ? " on" : ""}${p.now ? " now" : ""}" cx="${p.x}" cy="${p.y}" r="${p.on || p.now ? DOT_R + 1.5 : DOT_R}"/>`; });
+    svg.innerHTML = out;
   }
 
   /* ---------- 저장 전 검사 ----------
@@ -149,5 +224,5 @@ window.Itin = (function () {
     return out;
   }
 
-  return { day, check };
+  return { timeline, drawGraph, dayLabel, check };
 })();
