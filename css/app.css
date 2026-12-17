@@ -30,7 +30,8 @@ svg.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-wid
   background: var(--sunken); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 4px; z-index: 2;
 }
-.rail .logo { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: var(--fg); color: var(--bg); margin-bottom: 8px; text-decoration: none; }
+.rail .logo { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-washi); border: 1px solid var(--line); margin-bottom: 8px; text-decoration: none; overflow: hidden; }
+.rail .logo svg { width: 34px; height: 34px; display: block; }
 .rail-btn {
   width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; border: 0; background: transparent;
   color: var(--muted); cursor: pointer; text-decoration: none; transition: background var(--t-fast) ease;
@@ -277,7 +278,9 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 14px; }
   .rail-btn svg.ic { margin-top: -10px; }
 }
 .app.bare { grid-template-columns: 1fr; }
-.header .brand { font-weight: 800; letter-spacing: .06em; font-size: 13px; margin-left: 6px; }
+.header .brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 800; letter-spacing: .06em; font-size: 13px; margin-left: 6px; }
+.header .brand .brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--brand-washi); border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
+.header .brand .brand-mark svg { width: 22px; height: 22px; display: block; }
 
 .inp, select.inp, textarea.inp {
   font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line);

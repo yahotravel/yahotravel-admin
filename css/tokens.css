@@ -143,3 +143,9 @@
   --pc6-fill: var(--pc6-d); --pc6-ink: var(--pc6-l);
   --pc7-fill: var(--pc7-d); --pc7-ink: var(--pc7-l);
 }
+/* ---------- 야호트래블 브랜드 로고 토큰 (화지 인장 후지) ---------- */
+:root {
+  --brand-washi: #F8ECE0;
+  --brand-navy: #183454;
+  --brand-accent: #C4714A;
+}

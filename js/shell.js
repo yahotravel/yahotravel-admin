@@ -11,12 +11,13 @@
  *     — 이 줄과 index.html · share.html 의 ?v= 를 함께 바꾸고, 어긋난 곳이 없는지 검사한다.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261214v52";
+window.SiteVersion = "20261217v53";
 
 Object.assign(window.Shell, (function () {
   const { icon, esc, readSettings, saveSettings, applySettings, mq } = Shell;
   const PANEL_KEY = "yaho_admin_panel_v1";
   const THEMES = [["system", "시스템"], ["light", "밝게"], ["dark", "어둡게"], ["gray", "스톤"], ["navy", "네이비"]];
+  const LOGO_SVG = `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="25" fill="none" stroke="var(--brand-navy)" stroke-width="2.2"/><path d="M 10.2 44 Q 22 38.5 28 23 L 36 23 Q 42 38.5 53.8 44" fill="none" stroke="var(--brand-navy)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M 23.7 31.9 Q 27 34.4 29.4 31.8 Q 32 29.5 34.6 31.8 Q 37 34.4 40.3 31.9" fill="none" stroke="var(--brand-navy)" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/><circle cx="43.5" cy="19.5" r="3.5" fill="none" stroke="var(--brand-accent)" stroke-width="2.2"/><path d="M 21 49.2 Q 32 47.4 43 49.2" fill="none" stroke="var(--brand-accent)" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
   let opts = null, app = null, tabHandler = null, toastTimer = null;
   const isNarrow = () => mq("drawer").matches;
@@ -47,7 +48,7 @@ Object.assign(window.Shell, (function () {
     if (!panelOpen) app.classList.add("panel-closed");
     app.innerHTML = `
       ${o.bare ? "" : `<nav class="rail" aria-label="주 메뉴">
-        <a class="logo" href="#/plans" title="야호트래블 플랜 관리">Y</a>
+        <a class="logo" href="#/plans" title="야호트래블 플랜 관리" aria-label="야호트래블 플랜 관리">${LOGO_SVG}</a>
         ${(o.rail || []).map(r => `<a class="rail-btn" data-rail="${r.id}" href="#/${r.id}" title="${r.label}" aria-label="${r.label}">${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("")}
         ${(o.planRail || []).length ? `<div class="rail-sep" hidden></div>` + o.planRail.map(r => `<a class="rail-btn ${r.cls || ""}" data-prail="${r.id}" href="#/plans" title="${r.label}" aria-label="${r.label}" hidden>${icon(r.icon)}<span class="rail-lbl">${r.label}</span></a>`).join("") : ""}
         <div class="spacer"></div>
@@ -63,7 +64,7 @@ Object.assign(window.Shell, (function () {
       <div class="main">
         <header class="header">
           <div class="left">
-            ${o.bare ? `<span class="brand">YAHO TRAVEL</span>` : `<button class="icon-btn" data-act="menu" title="메뉴" aria-label="메뉴">${icon("menu")}</button>`}
+            ${o.bare ? `<span class="brand"><span class="brand-mark">${LOGO_SVG}</span><span>YAHO TRAVEL</span></span>` : `<button class="icon-btn" data-act="menu" title="메뉴" aria-label="메뉴">${icon("menu")}</button>`}
             <span class="title"></span>
           </div>
           <div class="tabs-wrap"><div class="tabs" role="tablist"></div></div>
