@@ -677,11 +677,25 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .ev-bar .ev-ym:hover, .ev-flag:hover { background: var(--active); }
 .ev-flag { border: 0; background: none; padding: 4px; border-radius: var(--r-md); cursor: pointer; display: grid; place-items: center; }
 .ev-flag-svg { width: 30px; height: 20px; display: block; border-radius: 2px; }
-.ev-fbtn { position: relative; }
-.ev-fbtn .ic { width: 18px; height: 18px; }
+/* 찾기: 돋보기를 누르면 왼쪽으로 입력칸이 펼쳐진다 (보드가 열려 있거나 찾는 말이 있는 동안) */
+.ev-search { display: flex; align-items: center; gap: 2px; }
+.ev-q { width: 0; padding: 0; border: 1px solid transparent; opacity: 0; visibility: hidden; height: 30px; border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; font-size: 14px; transition: width .2s, padding .2s, opacity .2s, visibility .2s; }
+.ev-search.open .ev-q { width: clamp(120px, 30vw, 240px); padding: 0 10px; border-color: var(--line); opacity: 1; visibility: visible; transition: width .2s, padding .2s, opacity .2s; }   /* 펼칠 때는 바로 보이게 — 그래야 곧바로 커서를 넣을 수 있다 */
+.ev-q:focus { outline: none; border-color: var(--fg); }
+/* 휴대폰: 찾는 동안에는 머리줄 오른쪽의 다른 버튼(공유 · 고정 · 설정)을 잠시 숨겨 입력칸 자리를 낸다 */
+@media (max-width: 560px) {
+  .header:has(.ev-search.open) .right > :not(.ev-search),
+  .header:has(.ev-search.open) .ev-bar > :not(.ev-ym) { display: none; }   /* 앞뒤 달 · 국기도 잠시 — 연월은 남긴다 */
+  .header:has(.ev-search.open) .tabs-wrap { display: none; }
+  .header:has(.ev-search.open) .right { flex: 1; min-width: 0; justify-content: flex-end; }
+  .ev-search.open { flex: 1; min-width: 0; }
+  .ev-search.open .ev-q { flex: 1; min-width: 0; width: auto; }
+}
+.ev-sbtn { position: relative; }
+.ev-sbtn .ic { width: 18px; height: 18px; }
 .ev-fdot { display: none; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #E8590C; }
-.ev-fbtn.on .ev-fdot { display: block; }
-.ev-fbtn.on { background: transparent; color: #C2410C; }
+.ev-sbtn.on .ev-fdot { display: block; }
+.ev-sbtn.on { background: transparent; color: #C2410C; }
 /* 머리줄 아래로 펼치는 보드 (달 고르기 · 거르기) */
 .ev-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: min(340px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); padding: 12px; }
 .ev-pop[hidden] { display: none; }

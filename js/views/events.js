@@ -1,8 +1,9 @@
 /**
  * @file js/views/events.js
  * @description 행사 (레일 「행사」 · #/events/YYYY-MM) — 일본 지역 행사를 달별로 본다.
- *   머리줄(맨 위 줄) 가운데 한 줄: [YYYY MM] [국기 = 한글 / 일본어 보기 바꾸기] [거르기]
- *     연월을 누르면 달 고르기 보드(연도 ‹ ›, 12개월, 이번 달로, 닫기), 거르기를 누르면 기간 · 성격 보드.
+ *   머리줄(맨 위 줄) 가운데 한 줄: [YYYY MM] [국기 = 한글 / 일본어 보기 바꾸기] … [돋보기]
+ *     연월을 누르면 달 고르기 보드(연도 ‹ ›, 12개월, 이번 달로, 닫기).
+ *     돋보기를 누르면 입력칸이 펼쳐지고(행사 이름 · 장소 · 도도부현, 한글 · 일본어), 그 아래 보드에 찾은 행사가 있는 달과 기간 · 성격 거르기.
  *   본문: 일본 도도부현 지도(그달 행사가 많을수록 짙은 주황) + 그달 행사 목록, 아래에 올해 · 작년 1년 보기.
  *   자료: data/events-jp.js (tools/events-jp.mjs 로 만듦 — 지자체 오픈데이터 + 큰 행사 수작업 목록). 처음 열 때만 불러온다.
  *   같이 쓰는 것: 전국 바탕 지도(mapview.js MapView.baseMap), 1년 보기 뼈대 · 공휴일 칸 글자(calendar.js CalendarView.yearFrame · holMark),
@@ -45,9 +46,14 @@ window.EventsView = (function () {
     x.dur = DURS.find(d => d[2](n))[0];
     return x;
   }
-  const flt = { dur: new Set(), cat: new Set() };   // 비면 전부
-  const pass = x => (!flt.dur.size || flt.dur.has(x.dur)) && (!flt.cat.size || x.cats.some(c => flt.cat.has(c)));
-  const fltOn = () => flt.dur.size + flt.cat.size > 0;
+  const flt = { dur: new Set(), cat: new Set(), q: [] };   // 비면 전부. q = 찾을 낱말들(띄어쓰기로 나눔, 모두 들어 있어야 맞음)
+  // 찾는 대상: 행사 이름 · 장소(한글 · 일본어) + 도도부현 이름(한글 · 일본어). 처음 찾을 때 한 번만 만든다
+  const hay = x => x.hay || (x.hay = [x.nameJa, x.nameKo, x.placeJa, x.placeKo, Overview.PREF_KO[+x.pref - 1], window.JAPAN_PREFS?.[x.pref]?.name]
+    .filter(Boolean).join(" ").toLowerCase());
+  const matchQ = x => !flt.q.length || flt.q.every(w => hay(x).includes(w));
+  const pass = x => (!flt.dur.size || flt.dur.has(x.dur)) && (!flt.cat.size || x.cats.some(c => flt.cat.has(c))) && matchQ(x);
+  const fltOn = () => flt.dur.size + flt.cat.size + flt.q.length > 0;
+  const setQ = v => { flt.q = v.trim().toLowerCase().split(/\s+/).filter(Boolean); };
 
   // 한 줄 → 객체 (data/events-jp.js 머리말의 열 순서)
   let EV = null;
@@ -98,7 +104,7 @@ window.EventsView = (function () {
     ja: `<svg class="ev-flag-svg" viewBox="0 0 36 24" aria-hidden="true"><rect width="36" height="24" fill="#fff"/><circle cx="18" cy="12" r="7.2" fill="#BC002D"/>
       <rect width="36" height="24" fill="none" stroke="rgba(0,0,0,.25)"/></svg>`,
   };
-  const FILTER_SVG = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg>`;
+  const SEARCH_SVG = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`;
 
   // 그달과 겹치는 행사
   function inMonth(ym) {
@@ -136,7 +142,7 @@ window.EventsView = (function () {
       return null;
     }
     days = byDay();
-    // 머리줄: 왼쪽 「행사」 글자 자리에 [‹ YYYY MM ›] [국기], 오른쪽 맨 앞에 [거르기]. 보드 둘은 머리줄 아래로 펼친다
+    // 머리줄: 왼쪽 「행사」 글자 자리에 [‹ YYYY MM ›] [국기], 오른쪽 맨 앞에 [입력칸 · 돋보기]. 보드 둘은 머리줄 아래로 펼친다
     // 다른 화면으로 가면 dispose(아래 return)가 모두 치운다
     const H = hdr();
     H.querySelectorAll(".ev-hd, .ev-pop").forEach(p => p.remove());
@@ -146,9 +152,11 @@ window.EventsView = (function () {
         <button type="button" class="ev-ym" id="ev-ym" data-pick="1" aria-haspopup="dialog" title="달 고르기"></button>
         <button type="button" class="icon-btn" data-m="1" title="다음 달" aria-label="다음 달">${icon("chevron-right")}</button>
         <button type="button" class="ev-flag" id="ev-flag" data-lang-toggle="1"></button></div>`);
-    H.querySelector(".right").insertAdjacentHTML("afterbegin", `<button type="button" class="icon-btn ev-fbtn ev-hd" id="ev-fbtn" data-filter="1" aria-haspopup="dialog" title="기간 · 성격 거르기" aria-label="기간 · 성격 거르기">${FILTER_SVG}<i class="ev-fdot"></i></button>`);
+    H.querySelector(".right").insertAdjacentHTML("afterbegin", `<div class="ev-search ev-hd${flt.q.length ? " open" : ""}" id="ev-search">
+        <input type="search" class="ev-q" id="ev-q" placeholder="행사 · 장소 · 지역" aria-label="행사 찾기" autocomplete="off" enterkeyhint="search" value="${esc(flt.q.join(" "))}">
+        <button type="button" class="icon-btn ev-sbtn" id="ev-sbtn" data-filter="1" aria-haspopup="dialog" aria-expanded="false" title="찾기 · 거르기" aria-label="찾기 · 거르기">${SEARCH_SVG}<i class="ev-fdot"></i></button></div>`);
     H.insertAdjacentHTML("beforeend", `<div class="ev-pop ev-pop-l" id="ev-pick" role="dialog" aria-label="달 고르기" hidden></div>
-      <div class="ev-pop ev-pop-r" id="ev-filter" role="dialog" aria-label="기간 · 성격 거르기" hidden></div>`);
+      <div class="ev-pop ev-pop-r" id="ev-filter" role="dialog" aria-label="찾기 · 거르기" hidden></div>`);
     el.innerHTML = `<div class="jp-wrap ev-wrap">
         <div class="jp-map ev-map" id="ev-map"></div>
         <section class="ev-list" id="ev-list"></section>
@@ -171,7 +179,7 @@ window.EventsView = (function () {
       const gt = t.closest("[data-goto]");
       if (gt) { showEvent(el, all()[+gt.dataset.goto]); return; }
       // 연월 → 달 고르기 보드
-      if (t.closest("[data-pick]")) { toggle("ev-pick", () => openPick(+ym.slice(0, 4))); return; }
+      if (t.closest("[data-pick]")) { toggle("ev-pick", () => openPick(+ym.slice(0, 4))); syncSearch(); return; }
       const py = t.closest("[data-pick-y]"); if (py) { openPick(+py.dataset.pickY); return; }
       const pm = t.closest("[data-pick-m]"); if (pm) { pop("ev-pick").hidden = true; go(el, pm.dataset.pickM); return; }
       // 국기 → 언어 바꾸기
@@ -180,12 +188,12 @@ window.EventsView = (function () {
         try { localStorage.setItem(LANG_KEY, lang); } catch (err) { /* 기억 못 해도 화면은 바뀐다 */ }
         years(); paint(el); return;
       }
-      // 거르기 → 기간 · 성격 보드
-      if (t.closest("[data-filter]")) { toggle("ev-filter", openFilter); return; }
+      // 돋보기 → 입력칸을 펼치고 아래에 찾기 · 거르기 보드 (다시 누르면 닫기, 찾는 말이 남아 있으면 입력칸은 그대로)
+      if (t.closest("[data-filter]")) { toggle("ev-filter", openFilter); syncSearch(true); return; }
       const fc = t.closest("[data-fk]");
       if (fc) { const s = flt[fc.dataset.fk]; s.has(fc.dataset.fv) ? s.delete(fc.dataset.fv) : s.add(fc.dataset.fv); refilter(); return; }
-      if (t.closest("[data-freset]")) { flt.dur.clear(); flt.cat.clear(); refilter(); return; }
-      if (t.closest("[data-close]")) { t.closest(".ev-pop").hidden = true; return; }
+      if (t.closest("[data-freset]")) { flt.dur.clear(); flt.cat.clear(); setQ(""); pop("ev-q").value = ""; refilter(); return; }
+      if (t.closest("[data-close]")) { t.closest(".ev-pop").hidden = true; syncSearch(); return; }
       // 지도 · 사이드바 · 목록
       const p = t.closest("[data-pref]"); if (p) { selPref = selPref === p.dataset.pref ? null : p.dataset.pref; paint(el); return; }
       if (t.closest("[data-allpref]")) { selPref = null; paint(el); return; }
@@ -201,9 +209,23 @@ window.EventsView = (function () {
     function refilter() { days = byDay(); openFilter(); years(); paint(el); }
     el.onclick = onClick;
     H.querySelectorAll(".ev-hd, .ev-pop").forEach(n => { n.onclick = onClick; });
+    // 찾기 입력: 치는 동안 잠깐 멈추면 거른다. Enter = 바로, Esc = 지우기(비어 있으면 닫기)
+    const q = pop("ev-q");
+    let qTimer = 0;
+    const applyQ = () => { clearTimeout(qTimer); const before = flt.q.join(" "); setQ(q.value); if (flt.q.join(" ") !== before) refilter(); };
+    q.oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(applyQ, 250); };
+    q.onkeydown = e => {
+      if (e.key === "Enter") { e.preventDefault(); applyQ(); }
+      else if (e.key === "Escape") {
+        e.preventDefault();
+        if (q.value) { q.value = ""; applyQ(); }
+        else { pop("ev-filter").hidden = true; syncSearch(); q.blur(); }
+      }
+    };
     paint(el);
     const onNarrow = () => drawYears(el, true);   // 화면 폭이 560px 위아래로 바뀌면 1년 보기를 다시 나눈다
     NARROW.addEventListener("change", onNarrow);
+    syncSearch();
     return () => { NARROW.removeEventListener("change", onNarrow); const h = hdr(); if (!h) return; h.querySelectorAll(".ev-hd, .ev-pop").forEach(p => p.remove()); h.classList.remove("ev-mode"); };
   }
   // 보드 하나만 열기 (다시 누르면 닫기)
@@ -211,6 +233,14 @@ window.EventsView = (function () {
     const box = pop(id), was = !box.hidden;
     document.querySelectorAll(".ev-pop").forEach(p => { p.hidden = true; });
     if (!was) open();
+  }
+  // 입력칸은 보드가 열려 있거나 찾는 말이 있을 때만 펼친다. focus = 돋보기로 막 열었을 때 입력칸에 커서
+  function syncSearch(focus) {
+    const box = pop("ev-search"), open = !pop("ev-filter").hidden;
+    if (!box) return;
+    box.classList.toggle("open", open || flt.q.length > 0);
+    pop("ev-sbtn").setAttribute("aria-expanded", String(open));
+    if (focus && open) pop("ev-q").focus();
   }
   const closeBtn = `<button type="button" class="btn sm ev-pop-x" data-close="1" aria-label="닫기">${icon("x", "ic-14")}</button>`;
 
@@ -229,13 +259,26 @@ window.EventsView = (function () {
       <button type="button" class="btn sm ev-pick-today" data-pick-m="${cur}">이번 달로 (${+cur.slice(0, 4)}년 ${+cur.slice(5)}월)</button>`;
     box.hidden = false;
   }
-  // 거르기 보드: 기간 · 성격 칩(그달 건수). 아무것도 안 고르면 전부, 고른 것 중 하나라도 맞으면 보인다
+  // 찾기 · 거르기 보드: 찾는 말이 있으면 맨 위에 찾은 행사가 있는 달(누르면 그달로), 아래에 기간 · 성격 칩(그달 건수).
+  // 칩은 아무것도 안 고르면 전부, 고른 것 중 하나라도 맞으면 보인다
   function openFilter() {
     const box = pop("ev-filter");
-    const s = `${ym}-01`, e = `${ym}-31`, month = all().filter(x => x.start <= e && x.end >= s);
+    const s = `${ym}-01`, e = `${ym}-31`, month = all().filter(x => x.start <= e && x.end >= s && matchQ(x));
     const n = (k, v) => month.filter(x => k === "dur" ? x.dur === v : x.cats.includes(v)).length;
     const chips = (k, list) => list.map(([v, label]) => `<button type="button" class="ev-chip ${flt[k].has(v) ? "on" : ""}" data-fk="${k}" data-fv="${v}" aria-pressed="${flt[k].has(v)}">${label}<small>${n(k, v)}</small></button>`).join("");
-    box.innerHTML = `<div class="ev-pop-head"><b>거르기</b><button type="button" class="btn sm" data-freset="1" ${fltOn() ? "" : "disabled"}>모두 보기</button>${closeBtn}</div>
+    let found = "";
+    if (flt.q.length) {
+      const hit = events(), byM = {};
+      hit.forEach(x => { const k = x.start.slice(0, 7); byM[k] = (byM[k] || 0) + 1; });
+      const months = Object.keys(byM).sort(), MAX_M = 24;
+      found = `<div class="ev-fsec"><span>「${esc(flt.q.join(" "))}」 ${hit.length}건${months.length ? ` · ${months.length}개월` : ""}</span>
+        ${months.length ? `<div class="ev-chips">${months.slice(0, MAX_M).map(k =>
+          `<button type="button" class="ev-chip ${k === ym ? "on" : ""}" data-ym="${k}">${k.slice(2, 4)}.${+k.slice(5)}월<small>${byM[k]}</small></button>`).join("")}</div>`
+          + (months.length > MAX_M ? `<p class="muted ev-fnote">… 외 ${months.length - MAX_M}개월 — 낱말을 더 넣어 좁혀 보세요</p>` : "")
+          : `<p class="muted ev-fnote">맞는 행사가 없습니다</p>`}</div>`;
+    }
+    box.innerHTML = `<div class="ev-pop-head"><b>찾기 · 거르기</b><button type="button" class="btn sm" data-freset="1" ${fltOn() ? "" : "disabled"}>모두 보기</button>${closeBtn}</div>
+      ${found}
       <div class="ev-fsec"><span>기간</span><div class="ev-chips">${chips("dur", DURS)}</div></div>
       <div class="ev-fsec"><span>성격</span><div class="ev-chips">${chips("cat", CATS)}</div></div>
       <p class="muted ev-fnote">숫자는 ${+ym.slice(5)}월 건수. 성격은 행사 이름의 낱말로 나눈 것이라 어긋날 수 있습니다.</p>`;
@@ -268,7 +311,7 @@ window.EventsView = (function () {
       const tip = lang === "ko" ? "한글로 보는 중 — 누르면 일본어로" : "일본어로 보는 중 — 누르면 한글로";
       fl.innerHTML = FLAG[lang]; fl.title = tip; fl.setAttribute("aria-label", tip);
     }
-    pop("ev-fbtn")?.classList.toggle("on", fltOn());
+    pop("ev-sbtn")?.classList.toggle("on", fltOn());
     drawMap(el.querySelector("#ev-map"), cnt, max);
     drawYears(el);
     el.querySelectorAll(".ev-years .yg-m").forEach(m => m.classList.toggle("on", m.dataset.ym === ym));
@@ -284,7 +327,7 @@ window.EventsView = (function () {
     const shown = (selPref ? list.filter(x => x.pref === selPref) : list)
       .sort((a, b) => (b.major - a.major) || a.start.localeCompare(b.start) || a.pref.localeCompare(b.pref));
     const LIMIT = 200;
-    const empty = fltOn() ? "거르기 조건에 맞는 행사가 없습니다" : selPref ? "이 지역은 이달 행사 자료가 없습니다" : "이달 행사 자료가 없습니다";
+    const empty = flt.q.length ? "이달에는 찾는 행사가 없습니다 — 돋보기 보드에서 다른 달을 골라 보세요" : fltOn() ? "거르기 조건에 맞는 행사가 없습니다" : selPref ? "이 지역은 이달 행사 자료가 없습니다" : "이달 행사 자료가 없습니다";
     el.querySelector("#ev-list").innerHTML = `<div class="ev-list-head"><b>${selPref ? esc(prefName(selPref)) : "전체"}</b><span class="muted">${shown.length}건${fltOn() ? " · 거르는 중" : ""}</span>
         ${selPref ? `<button class="btn sm" data-allpref="1">전체 보기</button>` : ""}</div>`
       + (shown.length ? `<ol class="ev-items">${shown.slice(0, LIMIT).map(item).join("")}</ol>` + (shown.length > LIMIT ? `<div class="muted" style="font-size:12px">… 외 ${shown.length - LIMIT}건 — 지도에서 도도부현을 눌러 좁혀 보세요</div>` : "")
