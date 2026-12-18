@@ -35,6 +35,9 @@ jobs:
       - name: 캐시 태그 · 화면 폭 기준 검사
         # 태그가 한 곳이라도 어긋나거나 ?v= 가 빠지면 고쳐 올려도 기기에 옛 파일이 남는다. 화면 폭 기준은 js/util.js 의 다섯 값만 쓴다
         run: node tools/version.mjs --check
+      - name: 에이전트 안내 문서는 배포에서 뺀다
+        # AGENTS.md · CLAUDE.md · GEMINI.md 는 저장소용 안내(로컬 경로가 들어 있음). .agents/ 는 숨김 폴더라 원래 빠진다
+        run: rm -f AGENTS.md CLAUDE.md GEMINI.md
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
