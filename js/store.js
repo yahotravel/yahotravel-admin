@@ -246,6 +246,29 @@ window.Store = (function () {
     throw new Error("저장하지 못했습니다 — 권한이 없거나 지워진 플랜입니다");
   }
 
+  /* ---------- 앱 설정 (사무실 전용) ----------
+   * 모든 플랜에 같이 쓰는 값 — DB app_settings (key · value). 관리자 · 직원만 읽고, 관리자만 고친다(DB 정책).
+   * 이 저장소와 배포 사이트는 공개라, 바깥에 보이면 안 되는 값(판매가 규칙의 이윤율 · 최소 수익)은 코드가 아니라 여기에 둔다.
+   * getSetting: 값(없으면 null). 표가 아직 없는 DB(마이그레이션 전)면 hasSettings 가 false 가 되고 null 을 돌려준다.
+   * 데모는 DB 가 없고 남에게 보여 주는 화면이므로 값을 읽지도 저장하지도 않는다 */
+  let hasSettings = true;
+  async function getSetting(key) {
+    if (mode === "demo") return null;
+    const r = await (await client()).from("app_settings").select("value").eq("key", key);
+    if (r.error && ["PGRST205", "42P01"].includes(r.error.code)) { hasSettings = false; return null; }   // 표 없음 (PostgREST · Postgres)
+    const row = check(r)[0];
+    hasSettings = true;
+    return row ? row.value : null;
+  }
+  async function saveSetting(key, value) {
+    if (mode === "demo") throw new Error("데모에서는 설정을 저장할 수 없습니다 — 로그인 후 사용하세요");
+    const r = await (await client()).from("app_settings").upsert({ key, value }, { onConflict: "key" }).select("value");
+    if (r.error && r.error.code === "42501") throw new Error("저장하지 못했습니다 — 이 설정은 관리자만 고칠 수 있습니다");
+    const saved = check(r)[0];
+    if (!saved) throw new Error("저장하지 못했습니다 — 저장한 값을 돌려받지 못했습니다");
+    return saved.value;
+  }
+
   /* ---------- 고객 명단 ---------- */
   const MEMBER_COLS = ["seq", "email", "name_ko", "name_en", "gender", "birth_date", "phone", "emergency_contact", "room_label", "diet_note", "note", "is_leader"];
   async function members(id) {
@@ -443,6 +466,7 @@ window.Store = (function () {
     init, signInGoogle, takeOAuthError, signOut, startDemo, setDemoRole, role, state, isOffice, isCustomer, get mode() { return mode; },
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
+    getSetting, saveSetting, get hasSettings() { return hasSettings; },
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
     uploadFile, removeFiles, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan,
     itinTracked, itinHistory, staffLinks, issueStaffLink, revokeStaffLink, staffFeedUrl };

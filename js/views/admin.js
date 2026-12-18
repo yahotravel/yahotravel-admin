@@ -65,6 +65,65 @@ window.AdminView = (function () {
     return (fin.tiers || []).length ? fin.tiers.map(t => `${esc(t.label)} ${won(t.price)} × ${esc(t.pax)}명`).join(" + ") : `${won(fin.price_per_person)} × ${esc(plan.pax)}명`;
   }
 
+  /* ---------- 판매가 규칙 ----------
+   * 2026-12-19 사용자 결정: 판매 총액 = 원가 + 원가 × 이윤율. 그 수익이 최소 수익에 못 미치면 최소 수익이 되도록 판매 총액을 올린다.
+   *   1인 판매가는 판매 총액 ÷ 인원을 올림 단위로 올린다. 원가는 예측 원가(calc 의 foreCost — 실제 값이 있으면 실제, 없으면 견적).
+   * 세 값(이윤율 · 최소 수익 · 올림 단위)은 코드에 두지 않는다 — 이 저장소와 배포 사이트는 공개라 누구나 읽는다.
+   *   DB app_settings 의 price_rule 에 두고(Store.getSetting — 관리자 · 직원만 읽고 관리자만 고친다) 비용 화면의 「값 고치기」에서 바꾼다. 모든 플랜에 같은 값.
+   * 권장값은 비용 화면에 보여 주기만 한다. 실제 판매가(price_per_person · tiers)는 사람이 정해 저장한다. */
+  const RULE_KEY = "price_rule";
+  const RULE_UNITS = [1000, 5000, 10000, 50000, 100000];   // 「값 고치기」에서 고르는 올림 단위(원)
+  // DB 에서 읽은 값 → 규칙 { rate: 이윤율(0~1), minProfit: 최소 수익(원, 팀 전체), unit: 1인 판매가 올림 단위(원) }. 값이 없거나 모양이 틀리면 null
+  function ruleOf(v) {
+    if (!v || typeof v !== "object" || ![v.rate, v.minProfit, v.unit].every(x => typeof x === "number" && isFinite(x))) return null;
+    const R = { rate: v.rate, minProfit: Math.round(v.minProfit), unit: Math.round(v.unit) };
+    return R.rate >= 0 && R.rate <= 1 && R.minProfit >= 0 && R.unit >= 1 ? R : null;
+  }
+  // 규칙 읽기 — 못 읽어도 비용 화면은 그대로 쓴다. 돌려주는 것: { R: 규칙(없으면 null), err: 못 읽은 까닭(읽었으면 "") }
+  async function loadRule() {
+    try { return { R: ruleOf(await Store.getSetting(RULE_KEY)), err: "" }; } catch (e) { return { R: null, err: (e && e.message) || String(e) }; }
+  }
+  // R: 규칙, cost: 원가(원), pax: 인원 → { profit: 규칙이 바라는 수익, total: 권장 판매 총액, per: 권장 1인 판매가(인원이 없으면 0), raised: 최소 수익에 맞춰 올렸는지 }
+  //   원가가 아직 없으면 null. 원 단위 정수로 맞춘 뒤 센다 — 곱셈의 소수 오차 때문에 올림이 한 단위 더 올라가지 않게
+  function priceRule(R, cost, pax) {
+    const c = Math.round(+cost || 0);
+    if (c <= 0) return null;
+    const byRate = Math.round(c * R.rate), profit = Math.max(byRate, R.minProfit), total = c + profit;
+    return { profit, total, per: pax > 0 ? Math.ceil(total / (pax * R.unit)) * R.unit : 0, raised: byRate < R.minProfit };
+  }
+  // 수익 ÷ 원가 (%) — 규칙의 이윤율과 견주는 비율. 화면의 다른 % 는 판매 총액에 대한 비율이라 따로 적는다
+  const costPct = C => C.foreCost > 0 ? (C.foreProfit / C.foreCost * 100).toFixed(1) : "";
+  // 비용 화면의 판매가 규칙 상자 — 규칙으로 낸 권장값과 지금 수익을 견준다. rule: loadRule 이 돌려준 것
+  //   팀별 요금(tiers)이 있으면 팀마다 요금이 달라 1인 권장값을 내지 않고 총액만 견준다. 「권장값 넣기」는 화면 사본만 고친다(「저장」을 눌러야 저장된다)
+  //   데모는 남에게 보여 주는 화면이라 상자를 그리지 않는다. 값은 관리자만 고친다(「값 넣기」 · 「값 고치기」)
+  function ruleBox(plan, fin, C, rule) {
+    if (Store.mode === "demo") return "";
+    const R = rule.R, canEdit = Store.role() === "admin" && Store.hasSettings && !rule.err;
+    const edit = label => canEdit ? `<button class="btn sm" id="rule-edit">${icon("edit", "ic-14")} ${label}</button>` : "";
+    if (!R) {
+      const why = rule.err ? `규칙 값을 불러오지 못했습니다 — ${esc(rule.err)}`
+        : !Store.hasSettings ? "규칙 값을 둘 DB 표(app_settings)가 아직 없습니다. 표를 만들고 값을 넣으면 권장 판매가를 계산합니다."
+        : canEdit ? "아직 규칙 값이 없습니다. 「값 넣기」에서 이윤율 · 최소 수익 · 올림 단위를 정하면 권장 판매가를 계산합니다."
+        : "아직 규칙 값이 없습니다. 관리자가 값을 넣으면 권장 판매가를 계산합니다.";
+      return `<div class="note-box"><div class="spread"><div><b>판매가 규칙</b><br><span class="muted">${why}</span></div><div class="row-actions">${edit("값 넣기")}</div></div></div>`;
+    }
+    const tiered = (fin.tiers || []).length > 0, pax = tiered ? 0 : +plan.pax || 0;
+    const head = `<b>판매가 규칙</b> <span class="muted">원가 + ${+(R.rate * 100).toFixed(2)}% · 최소 수익 ${won(R.minProfit)} · 1인 판매가는 ${num(R.unit)}원 단위로 올림</span>`;
+    const S = priceRule(R, C.foreCost, pax);
+    if (!S) return `<div class="note-box"><div class="spread"><div>${head}<br><span class="muted">원가 항목을 넣으면 권장 판매가를 계산합니다.</span></div><div class="row-actions">${edit("값 고치기")}</div></div></div>`;
+    const want = `권장 판매 총액 <b>${won(S.total)}</b>${S.raised ? " (최소 수익에 맞춰 올림)" : ""}`
+      + (S.per ? ` → 1인 <b>${won(S.per)}</b> × ${num(pax)}명 = ${won(S.per * pax)}`
+        : `<span class="muted"> · ${tiered ? "팀별 요금이라 총액만 견줍니다" : "인원을 넣으면 1인 판매가를 계산합니다"}</span>`);
+    const P = Math.round(C.foreProfit), gap = S.profit - P, short = C.revenue > 0 && gap > 0;
+    const target = S.raised ? `최소 수익 ${won(S.profit)}` : `규칙의 수익 ${won(S.profit)}`;
+    const now = !(C.revenue > 0) ? "아직 판매가가 없습니다."
+      : short ? `${icon("alert", "ic-14")} 지금 수익 ${won(P)}(원가 대비 ${costPct(C)}%) — ${target}보다 ${won(gap)} 적습니다.`
+        + (P < 0 ? " 원가가 판매 총액보다 큽니다." : !S.raised && P < R.minProfit ? ` 최소 수익 ${won(R.minProfit)}에도 못 미칩니다.` : "")
+      : `지금 수익 ${won(P)} · 원가 대비 ${costPct(C)}% — 규칙을 채웁니다.`;
+    const fill = S.per && +fin.price_per_person !== S.per ? `<button class="btn sm" id="use-rule" data-per="${S.per}">권장값 넣기</button>` : "";
+    return `<div class="note-box ${short ? "warn" : ""}"><div class="spread"><div>${head}<br>${want}<br>${now}</div><div class="row-actions">${fill}${edit("값 고치기")}</div></div></div>`;
+  }
+
   async function render(el, plan, sub, rest) {
     if (sub === "doc") return Docs.render(el, plan, rest);
     sub = SUBS.some(s => s[0] === sub) ? sub : "summary";
@@ -206,7 +265,9 @@ window.AdminView = (function () {
    * 저장이 끝나면 더 쓰지 않는 파일(지운 항목 · 바꿔 올린 옛 파일)을 저장소에서 지우고, 저장이 실패하면 이번에 올린 파일을 도로 지운다. */
   async function budget(box, plan) {
     // 화면 사본 — 「저장」 전에는 원본을 건드리지 않는다 (데모는 Store 가 가진 자료를 그대로 돌려주므로 베껴 쓴다)
-    const fin = JSON.parse(JSON.stringify(await Store.getFinance(plan.id)));
+    const [fin0, rule0] = await Promise.all([Store.getFinance(plan.id), loadRule()]);
+    const fin = JSON.parse(JSON.stringify(fin0));
+    let rule = rule0;   // 판매가 규칙 (DB 설정) — 「값 고치기」에서 저장하면 바뀐다
     fin.items = fin.items || [];
     let kept = finFiles(plan, fin.items);   // 마지막으로 저장된 상태에 걸려 있는 증빙 파일
     let saveErr = "";                        // 저장 실패 안내 — 알림이 사라진 뒤에도 표 위에 남긴다 (충돌이면 새로 고쳐야 한다)
@@ -219,6 +280,7 @@ window.AdminView = (function () {
           ${(fin.tiers || []).length ? fin.tiers.map((t, i) => `<label class="muted" style="font-size:13px">${esc(t.label)} 1인 <input class="inp" data-tier="${i}" type="number" step="1000" value="${esc(t.price)}" style="width:120px"> × ${esc(t.pax)}명</label>`).join("")
             : `<label class="muted" style="font-size:13px">1인 판매가 <input class="inp" id="price" type="number" step="1000" value="${esc(fin.price_per_person)}" style="width:130px"></label>`}</div>
           <div class="row-actions"><button class="btn" id="add">${icon("plus", "ic-14")} 항목</button><button class="btn primary" id="save">저장</button></div></div>${saveErr ? `<div class="note-box warn">${icon("alert", "ic-14")} ${esc(saveErr)}</div>` : ""}
+        ${ruleBox(plan, fin, C, rule)}
         <div class="tbl-wrap"><table class="tbl">
           <thead><tr><th>항목</th><th>상태</th><th class="num">견적</th><th class="num">실제 · 예약</th><th class="num">원화 (예측)</th><th class="num">차이</th><th>업체 · 인보이스 · 증빙</th><th></th></tr></thead>
           <tbody>${cats.map(cat => `<tr class="cat"><td colspan="8">${esc(cat)}</td></tr>` + C.rows.map((r, i) => r.cat !== cat ? "" : `<tr>
@@ -233,11 +295,14 @@ window.AdminView = (function () {
             <td><button class="btn sm" data-edit="${C.rows.indexOf(r)}">${icon("edit", "ic-14")}</button></td></tr>`).join("")).join("")}
             <tr class="sum"><td colspan="2">합계</td><td class="num">${won(C.estCost)}</td><td></td><td class="num">${won(C.foreCost)}</td><td class="num">${num(C.foreCost - C.estCost)}</td><td colspan="2"></td></tr>
             <tr><td colspan="4">판매 ${priceText(plan, fin)}</td><td class="num"><b>${won(C.revenue)}</b></td><td colspan="3"></td></tr>
-            <tr class="sum"><td colspan="4">예상 수익</td><td class="num">${won(C.foreProfit)}</td><td class="num">${C.revenue ? (C.foreProfit / C.revenue * 100).toFixed(1) + "%" : ""}</td><td colspan="2" class="small">견적 기준 ${won(C.estProfit)}</td></tr>
+            <tr class="sum"><td colspan="4">예상 수익</td><td class="num">${won(C.foreProfit)}</td><td class="num" title="판매 총액 대비">${C.revenue ? (C.foreProfit / C.revenue * 100).toFixed(1) + "%" : ""}</td><td colspan="2" class="small">견적 기준 ${won(C.estProfit)}</td></tr>
           </tbody></table></div>
         <p class="muted" style="font-size:13px">실제 금액이 없는 항목은 견적값으로 예측합니다. 엔화 항목은 위 환율로 원화 환산합니다.</p>`;
       box.querySelector("#fx").onchange = e => { fin.fx = +e.target.value || fin.fx; draw(); };
       const pr = box.querySelector("#price"); if (pr) pr.onchange = e => { fin.price_per_person = +e.target.value || 0; draw(); };
+      // 권장값 넣기 — 화면 사본의 1인 판매가만 바꾼다 (저장은 「저장」에서)
+      const ur = box.querySelector("#use-rule"); if (ur) ur.onclick = () => { fin.price_per_person = +ur.dataset.per; draw(); Shell.toast(`1인 판매가를 ${won(fin.price_per_person)}으로 바꿨습니다 — 「저장」을 눌러야 저장됩니다`); };
+      const re = box.querySelector("#rule-edit"); if (re) re.onclick = editRule;
       box.querySelectorAll("[data-tier]").forEach(inp => inp.onchange = e => { fin.tiers[+inp.dataset.tier].price = +e.target.value || 0; draw(); });
       box.querySelector("#save").onclick = save;
       box.querySelector("#add").onclick = () => editItem(-1);
@@ -265,6 +330,33 @@ window.AdminView = (function () {
         saveErr = err.message; Shell.toast(err.message);
       }
       draw();
+    }
+    // 판매가 규칙 값 고치기 (관리자) — 저장하면 DB 설정이 바뀌어 모든 플랜의 비용 화면에 같이 적용된다. 이 화면에서 고치던 비용(fin)은 그대로 둔다
+    function editRule() {
+      const R = rule.R || {}, units = [...new Set(RULE_UNITS.concat(R.unit || []))].sort((a, b) => a - b);
+      const md = Shell.modal(`<h3>판매가 규칙 값</h3>
+        <p class="muted" style="font-size:13px">권장 판매 총액 = 원가 + 원가 × 이윤율. 그 수익이 최소 수익보다 적으면 최소 수익이 되도록 올립니다.<br>모든 플랜의 비용 화면에 같이 적용되고, 관리자 · 직원만 볼 수 있습니다.</p>
+        <form class="form" id="rf">
+        <label>이윤율 (원가 대비 %)<input class="inp" type="number" name="pct" min="0" max="100" step="0.01" required value="${R.rate != null ? esc(+(R.rate * 100).toFixed(2)) : ""}"></label>
+        <label>최소 수익 (원 · 팀 전체)<input class="inp" type="number" name="minProfit" min="0" step="1" required value="${R.minProfit != null ? esc(R.minProfit) : ""}"></label>
+        <label class="full">1인 판매가 올림 단위 (원)<select class="inp" name="unit" required><option value="">고르기</option>${units.map(u => `<option value="${u}" ${u === R.unit ? "selected" : ""}>${num(u)}</option>`).join("")}</select></label>
+        <div class="row-actions" style="grid-column:1 / -1"><button class="btn primary">저장</button><button type="button" class="btn" onclick="Shell.closeModal()">취소</button>
+          <span class="muted" id="rfmsg" style="font-size:13px"></span></div></form>`, true);
+      const msg = md.querySelector("#rfmsg");
+      let busy = false;   // 저장하는 사이 또 누르지 않게
+      md.querySelector("#rf").onsubmit = async e => {
+        e.preventDefault();
+        if (busy) return;
+        const o = Object.fromEntries(new FormData(e.target));
+        const next = o.pct === "" || o.minProfit === "" || o.unit === "" ? null : ruleOf({ rate: Math.round(+o.pct * 100) / 10000, minProfit: +o.minProfit, unit: +o.unit });
+        if (!next) { msg.textContent = "값을 다시 확인해 주세요 — 이윤율은 0~100%, 최소 수익은 0원 이상입니다"; return; }
+        busy = true; msg.textContent = "저장하는 중…";
+        try {
+          rule = { R: ruleOf(await Store.saveSetting(RULE_KEY, next)), err: "" };
+          Shell.closeModal(); Shell.toast("판매가 규칙을 저장했습니다 — 모든 플랜의 비용 화면에 적용됩니다"); draw();
+        } catch (err) { msg.textContent = err.message; }
+        busy = false;
+      };
     }
     function editItem(i) {
       const it = i >= 0 ? fin.items[i] : { cat: "기타", name: "", cur: "KRW", est: 0, act: null, status: "unverified" };
