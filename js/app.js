@@ -48,7 +48,7 @@ window.App = (function () {
   async function start() {
     Shell.mount({ rail: [{ id: "plans", icon: "list", label: "플랜" }, { id: "calendar", icon: "calendar", label: "달력" }, { id: "map", icon: "map", label: "지도" }, { id: "events", icon: "flag", label: "행사" }],
       planRail: PLAN_RAIL, railFoot, settingsExtra, settingsPage: true,
-      onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); pop.classList.remove("open"); Shell.refreshRailFoot(); route(); }) });
+      onSettings: pop => pop.querySelectorAll("[data-role]").forEach(b => b.onclick = () => { Store.setDemoRole(b.dataset.role); Shell.closeSettings(); Shell.refreshRailFoot(); route(); }) });
     document.addEventListener("click", async e => {
       const b = e.target.closest("[data-app]"); if (!b) return;
       if (b.dataset.app === "login") {
@@ -64,10 +64,27 @@ window.App = (function () {
     // 페이지 고정: 기본 주소(#/plans · 빈 주소)로 열면 고정해 둔 화면으로. 공유 링크처럼 주소를 콕 집어 열면 그대로
     const home = Shell.pinnedHome();
     if (home && ["", "#", "#/", "#/plans"].includes(location.hash) && home !== location.hash) history.replaceState(null, "", home);
+    else if (!home && ["", "#", "#/"].includes(location.hash)) await entryRoute();
     if (Store.offline) Shell.toast("통신이 안 됩니다 — 미리 받은 자료로 엽니다");
     window.addEventListener("hashchange", route);
     route();
     setTimeout(() => Offline.auto().catch(() => {}), 5000);   // 와이파이면 다가오는 플랜 미리 받기 · 지난 플랜 지우기
+  }
+
+  /* 첫 화면 (Plans Common GUI 「화면 틀」 › 주소) — 주소 없이 들어오면 오늘 진행 중인 플랜 → 없으면 날짜가 가장 가까운 플랜 →
+     없으면 플랜 목록. 이 창에서 처음 한 번만 옮긴다(그 뒤 목록으로 가는 것은 사용자가 고른 대로). 고정한 페이지가 있으면 그것이 먼저 */
+  const ENTRY_KEY = "yaho_admin_entry_v1";
+  async function entryRoute() {
+    if (sessionStorage.getItem(ENTRY_KEY)) return;
+    sessionStorage.setItem(ENTRY_KEY, "1");
+    const s = Store.state(); if (!s.mode || (s.mode === "live" && !tabsFor(s.role).length)) return;
+    let list = []; try { list = await Store.listPlans(); } catch (e) { return; }
+    const today = Shell.todayIso(), DAY = Shell.DAY_MS, ms = d => Shell.parseDate(d).getTime();
+    const live = list.filter(p => p.status !== "cancelled" && p.start_date && p.end_date);
+    const cur = live.find(p => p.start_date <= today && today <= p.end_date);
+    const gap = p => Math.min(Math.abs(ms(p.start_date) - ms(today)), Math.abs(ms(p.end_date) - ms(today))) / DAY;
+    const near = cur || live.slice().sort((a, b) => gap(a) - gap(b))[0];
+    if (near) history.replaceState(null, "", `#/plans/${near.id}/schedule`);
   }
 
   function refresh() { planCache.clear(); route(); }
@@ -78,7 +95,9 @@ window.App = (function () {
     const my = ++seq;
     if (dispose) { try { dispose(); } catch (e) { /* 무시 */ } dispose = null; }
     if (/^#\/login\b/.test(location.hash)) history.replaceState(null, "", "#/plans");   // 예전 로그인 주소
-    const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+    // 주소: #/경로[?이름=값] — 경로만 나누고, 물음표 뒤(한눈에 보기의 지역 · 고른 항목)는 화면에 넘긴다
+    const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
+    const parts = path.split("/").filter(Boolean), qs = new URLSearchParams(query || "");
     const el = Shell.freshView();   // 화면마다 새 상자 — 앞 화면이 걸어 둔 것은 옛 상자와 함께 사라진다
     document.querySelector(".content").scrollTop = 0;
     const s = Store.state();
@@ -89,6 +108,7 @@ window.App = (function () {
     Shell.setPlanRail(null);   // 플랜 화면이면 plan() 이 다시 켠다
     Shell.setTabs([]);
     Shell.setHeaderExtra(null); Shell.setMapFix(false); Shell.setPrefetch(null);   // 화면마다 새로 (일정 탭이 재생 막대 · 지도 고정을 다시 건다)
+    Shell.closeSheet(); Shell.setShareInfo(null);   // 열린 아래 서랍은 닫고, 공유 서랍 안내는 화면마다 새로
     if (top !== "settings") backHash = location.hash || "#/plans";
     try {
       if (top === "plans" && parts[1]) return await plan(el, parts.slice(1), my);
@@ -96,7 +116,7 @@ window.App = (function () {
       if (top === "plans") { Shell.setTitle("플랜"); return await Overview.plans(el, {}); }
       if (top === "calendar") { Shell.setTitle("달력"); return await CalendarView.render(el, { planId: parts[1] }); }
       if (top === "map") { Shell.setTitle("지도"); return await MapView.render(el, { planId: parts[1], group: parts[1] === "g" ? parts[2] : null }); }
-      if (top === "events") { Shell.setTitle("행사"); return keep(await EventsView.render(el, { ym: parts[1] }), my); }   // dispose: 머리줄 아래 보드 치우기
+      if (top === "events") { Shell.setTitle("행사"); return keep(await EventsView.render(el, { ym: parts[1], region: qs.get("region"), item: qs.get("item") }), my); }   // dispose: 머리줄 아래 보드 치우기
       location.hash = "#/plans";
     } catch (e) {
       if (my !== seq) return;   // 이미 떠난 화면의 오류 — 지금 화면을 덮지 않는다
@@ -123,6 +143,11 @@ window.App = (function () {
     Shell.setTitle(p.title);
     Shell.setPrefetch({ run: cb => Offline.prefetchPlan(id, cb), status: () => Offline.status(id) });   // 설정 창 「미리 받기」
     Shell.setRail(""); Shell.setPlanRail(id, allowed, tab);   // 탭 줄 대신 레일
+    // 공유 서랍: 범위 안내 + (직원이고 고객 공유가 켜져 있으면) 고객용 읽기 화면 주소
+    Shell.setShareInfo({
+      note: "이 플랜은 로그인한 직원 · 배정된 인솔자 · 참가 고객만 열 수 있습니다",
+      extra: Store.isOffice() && p.share_enabled ? [{ label: "고객 공유 화면 (로그인 없이 읽기)", url: new URL("share.html#" + p.share_token, location.href).href }] : []
+    });
     const list = await Store.listPlans();
     if (my !== seq) return;   // 목록을 기다리는 사이 다른 화면으로 넘어갔다 — 늦게 온 이 화면이 지금 화면을 덮지 않게
     // 왼쪽 목록에서 지금 보는 플랜은 테두리로 강조 (따로 「이 플랜」 칸은 두지 않는다)

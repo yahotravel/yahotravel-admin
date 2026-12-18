@@ -46,7 +46,7 @@ function check() {
   const bp = bm ? [...bm[1].matchAll(/:\s*(\d+)/g)].map(m => +m[1]) : [];
   if (!bp.length) bad.push("js/util.js: 화면 폭 기준(const BP = { … })을 읽지 못했습니다");
   for (const f of [...walk("css", ".css"), ...HTML]) for (const { text, at } of lines(f)) {
-    if (!text.includes("@media")) continue;
+    if (!text.includes("@media") && !text.includes("@container")) continue;   // 창 폭(@media)과 상자 폭(@container) 모두 같은 기준값만
     for (const [cond, kind, val] of text.matchAll(/\((max|min)-width:\s*([^)]*)\)/g)) {
       const n = /^\d+px$/.test(val.trim()) ? parseInt(val, 10) : NaN;
       if (!bp.includes(kind === "max" ? n : n - 1)) bad.push(`${at}: ${cond} — Shell.BP 에 없는 값입니다 (max-width 는 ${bp.join(" · ")}, min-width 는 거기에 1 을 더한 값)`);

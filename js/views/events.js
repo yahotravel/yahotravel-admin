@@ -124,7 +124,10 @@ window.EventsView = (function () {
   // 수 → 짙기 1~5 (가장 많은 곳 기준 로그 눈금 — 한두 곳만 많아도 나머지가 보이게)
   const level = (n, max) => n ? Math.max(1, Math.ceil(LEVELS * Math.log(1 + n) / Math.log(1 + max))) : 0;
 
-  let ym = null, selPref = null, days = null;
+  let ym = null, selPref = null, selItem = null, days = null;
+  // 주소에 상태를 담는다 — 달을 바꿀 때만 방문 기록을 남기고(pushState), 지역 · 항목은 바꾸기만(replaceState)
+  const evUrl = () => `#/events/${ym}${selPref || selItem ? "?" + new URLSearchParams(Object.entries({ region: selPref, item: selItem }).filter(([, v]) => v)) : ""}`;
+  const syncUrl = push => { const u = evUrl(); if (u !== location.hash) history[push ? "pushState" : "replaceState"](null, "", u); };
   const hdr = () => document.querySelector(".header");
   const pop = id => document.getElementById(id);
 
@@ -132,6 +135,9 @@ window.EventsView = (function () {
     const now = new Date();
     if (ctx.ym && /^\d{4}-\d{2}$/.test(ctx.ym)) ym = ctx.ym;
     if (!ym) ym = iso(now).slice(0, 7);
+    // 한눈에 보기의 같이 쓰는 상태 (WebApp Common GUI 「한눈에 보기」): 달은 경로, 지역 · 고른 항목은 ?region= · ?item=
+    selPref = ctx.region && /^\d{2}$/.test(ctx.region) ? ctx.region : null;
+    selItem = ctx.item || null;
     el.innerHTML = `<div class="empty" style="margin:20px">행사 자료를 불러오는 중…</div>`;
     await Promise.all([loadData(), TripMap.ready()]);   // 행사 자료와 일본 지도 자료(data/japan.js)를 같이 받는다
     if (!el.isConnected) return null;
@@ -195,8 +201,8 @@ window.EventsView = (function () {
       if (t.closest("[data-freset]")) { flt.dur.clear(); flt.cat.clear(); setQ(""); pop("ev-q").value = ""; refilter(); return; }
       if (t.closest("[data-close]")) { t.closest(".ev-pop").hidden = true; syncSearch(); return; }
       // 지도 · 사이드바 · 목록
-      const p = t.closest("[data-pref]"); if (p) { selPref = selPref === p.dataset.pref ? null : p.dataset.pref; paint(el); return; }
-      if (t.closest("[data-allpref]")) { selPref = null; paint(el); return; }
+      const p = t.closest("[data-pref]"); if (p) { selPref = selPref === p.dataset.pref ? null : p.dataset.pref; syncUrl(); paint(el); return; }
+      if (t.closest("[data-allpref]")) { selPref = null; syncUrl(); paint(el); return; }
       // 1년 보기: 월 글자 → 그달, 날짜 칸 → 그날 행사 알림 + 그달
       const mo = t.closest("[data-ym]"); if (mo) { go(el, mo.dataset.ym); return; }
       const c = t.closest("[data-day]");
@@ -223,6 +229,7 @@ window.EventsView = (function () {
       }
     };
     paint(el);
+    if (selItem) { const x = all().find(e => String(e.id) === selItem); if (x) showEvent(el, x); else { selItem = null; syncUrl(); } }
     const onNarrow = () => drawYears(el, true);   // 화면 폭이 560px 위아래로 바뀌면 1년 보기를 다시 나눈다
     NARROW.addEventListener("change", onNarrow);
     syncSearch();
@@ -288,14 +295,17 @@ window.EventsView = (function () {
   function showEvent(el, x) {
     if (!x) return;
     go(el, x.start.slice(0, 7));
+    selItem = String(x.id); syncUrl();
     const li = el.querySelector(`.ev-items > li[data-id="${x.id}"]`);
     if (!li) { Shell.toast(`${ymd(x.start)} ${nm(x)} — 지금 거르기 조건이나 목록 개수 제한 때문에 목록에 보이지 않습니다`, { corner: true, ms: 5000 }); return; }
     li.scrollIntoView({ block: "center", behavior: "smooth" });
     li.classList.add("ev-flash"); setTimeout(() => li.classList.remove("ev-flash"), 1800);
   }
   function go(el, next) {
-    ym = next; selPref = null;
-    history.replaceState(null, "", `#/events/${ym}`);   // 다시 그리지 않고 주소만 (스크롤 유지)
+    // 달을 옮겨도 지역과 거르기는 남는다. 고른 항목은 그달에 없으면 푼다
+    const moved = next !== ym; ym = next;
+    if (selItem && !inMonth(ym).some(x => String(x.id) === selItem)) selItem = null;
+    syncUrl(moved);   // 다시 그리지 않고 주소만 (스크롤 유지) — 뒤로 가기로 앞 달로 돌아온다
     if (!pop("ev-filter").hidden) openFilter();
     paint(el);
   }

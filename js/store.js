@@ -28,6 +28,14 @@ window.Store = (function () {
     return saveSnap(o);
   }
   function dropSnapPlan(id) { const o = snap(); if (o.plans) delete o.plans[id]; saveSnap(o); }
+  /* 기기 사본 지우기 (Plans Common GUI 「설치와 기기 사본」) — 로그아웃 단추(signOut)와, 다른 계정이 로그인했을 때.
+     마지막 계정은 LAST_UID_KEY 에 둔다. 세션이 저절로 끊긴 것만으로는 지우지 않는다(다시 로그인하면 그대로 쓴다) */
+  const LAST_UID_KEY = "yaho_admin_last_uid";
+  async function forgetOtherAccount(uid) {
+    let last = null; try { last = localStorage.getItem(LAST_UID_KEY); } catch (e) { /* 기억 못 함 */ }
+    if (last && last !== uid) await clearOffline();
+    try { localStorage.setItem(LAST_UID_KEY, uid); } catch (e) { /* 무시 */ }
+  }
   async function clearOffline() {
     localStorage.removeItem(OFF_KEY);
     if (window.caches) await caches.delete(FILES_CACHE).catch(() => {});
@@ -89,7 +97,7 @@ window.Store = (function () {
     try {
       const c = await client();
       const { data } = await c.auth.getSession();
-      if (data.session) { user = data.session.user; await loadProfile(); mode = "live"; }
+      if (data.session) { user = data.session.user; await forgetOtherAccount(user.id); await loadProfile(); mode = "live"; }
     } catch (e) {
       if (fromOAuth) oauthError = oauthError || e.message;
       else if (isNetErr(e) && enterOffline()) return state();   // 통신 안 됨 + 미리 받은 자료 있음 → 그것으로

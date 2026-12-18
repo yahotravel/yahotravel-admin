@@ -11,7 +11,7 @@
  *     — 이 줄과 index.html · share.html 의 ?v= 를 함께 바꾸고, 어긋난 곳이 없는지 검사한다.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261218v55";
+window.SiteVersion = "20261219v56";
 
 Object.assign(window.Shell, (function () {
   const { icon, esc, readSettings, saveSettings, applySettings, mq } = Shell;
@@ -75,13 +75,14 @@ Object.assign(window.Shell, (function () {
           </div>
           <div class="pop" id="settings-pop"></div>
         </header>
+        <div class="pop-scrim" aria-hidden="true"></div>
         <div class="content"><div class="content-inner" id="view"></div></div>
       </div>
       <div class="backdrop" data-act="drawer-close"></div>
       <div class="toast" role="status"></div>
       <div class="modal-bg" id="modal"><div class="modal"></div></div>`;
     document.body.prepend(app);
-    if (o.railFoot) app.querySelector(".rail-foot").innerHTML = o.railFoot();
+    if (o.railFoot) app.querySelector(".rail-foot").innerHTML = installBtn() + o.railFoot();
     refreshActs(); window.addEventListener("hashchange", refreshActs);   // 고정 표시는 주소마다 다르다
 
     app.addEventListener("click", e => {
@@ -99,18 +100,83 @@ Object.assign(window.Shell, (function () {
       if (e.target.closest(".panel a, .panel .nav-item, .rail a")) app.classList.remove("drawer");
     });
     document.addEventListener("keydown", e => {
-      if (e.key === "Escape") { closeModal(); document.getElementById("settings-pop").classList.remove("open"); app.classList.remove("drawer"); }
+      if (e.key === "Escape") { closeModal(); closeSettings(); app.classList.remove("drawer"); }
     });
     document.addEventListener("click", e => {
       const pop = document.getElementById("settings-pop");
       // composedPath: 창 안 버튼을 누르면 창을 다시 그려 그 버튼이 문서에서 떨어져도 「창 안」으로 본다
       const path = e.composedPath ? e.composedPath() : [];
-      if (pop.classList.contains("open") && !path.includes(pop) && !e.target.closest("#settings-pop") && !e.target.closest('[data-act="settings"]')) pop.classList.remove("open");
+      if (pop.classList.contains("open") && !path.includes(pop) && !e.target.closest("#settings-pop") && !e.target.closest('[data-act="settings"]')) closeSettings();
     });
     document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
+    watchUpdate();
+    // 본문 상자 폭(WebApp Common GUI 「한눈에 보기」 › 폭 기준은 한 곳에): css 의 @container body 와 같은 기준값(Shell.BP.side)으로
+    //   .app.stacked(지도와 목록이 위아래로)를 붙인다 — 헤더의 「지도 고정」처럼 본문 밖에서 상자 폭을 알아야 하는 것이 읽는다
+    const content = app.querySelector(".content");
+    if (content && window.ResizeObserver) new ResizeObserver(() => {
+      const v = view() || content, cs = getComputedStyle(v);   // @container 은 안쪽 여백을 뺀 폭으로 잰다
+      const w = v.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), on = w <= Shell.BP.side;
+      if (app.classList.contains("stacked") !== on) { app.classList.toggle("stacked", on); window.dispatchEvent(new Event("resize")); }
+    }).observe(content);
   }
 
-  function refreshRailFoot() { if (opts && opts.railFoot && app.querySelector(".rail-foot")) app.querySelector(".rail-foot").innerHTML = opts.railFoot(); }
+  /* 새 판 알림 (WebApp Common GUI 「화면」 › 오류 경계와 버전) — 앱을 연 직후 · 화면이 다시 보일 때 · 30분마다
+   * 서버의 index.html 을 캐시 없이 받아 <meta name="build"> 를 지금 판(window.SiteVersion)과 견준다.
+   * 더 새 판이면 화면 아래 가운데에 「새 버전이 있습니다 · 새로 고침 · 닫기」. 저절로 다시 불러오지 않는다.
+   * 닫은 판은 다시 알리지 않고(이 기기에 기억), 그 뒤의 새 판은 다시 알린다.
+   * 통신이 안 되면 서비스 워커가 저장본을 줄 수 있어, 「더 새 판」일 때만 알린다(같거나 옛 판이면 조용히) */
+  const UPD_SKIP_KEY = "yaho_admin_upd_skip_v1", UPD_EVERY = 30 * 60 * 1000;
+  const verKey = v => { const m = /^(\d{8})v(\d+)$/.exec(v || ""); return m ? [+m[1], +m[2]] : null; };
+  const newer = (a, b) => { const x = verKey(a), y = verKey(b); return !!x && !!y && (x[0] > y[0] || (x[0] === y[0] && x[1] > y[1])); };
+  let updBusy = false;
+  async function checkUpdate() {
+    if (updBusy || !navigator.onLine) return;
+    updBusy = true;
+    try {
+      const r = await fetch(new URL("index.html", location.href).pathname + "?_=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) return;
+      const m = /<meta name="build" content="([^"]+)"/.exec(await r.text()), build = m && m[1];
+      let skip = ""; try { skip = localStorage.getItem(UPD_SKIP_KEY) || ""; } catch (e) { /* 기억 못 해도 알림은 뜬다 */ }
+      if (build && newer(build, window.SiteVersion) && build !== skip) showUpdate(build);
+    } catch (e) { console.info("새 판 확인을 건너뜀:", e.message || e); }
+    finally { updBusy = false; }
+  }
+  function showUpdate(build) {
+    let bar = document.querySelector(".upd-bar");
+    if (!bar) { bar = document.createElement("div"); bar.className = "upd-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+    bar.innerHTML = `<span>새 버전이 있습니다</span>
+      <button class="btn sm primary" data-upd="reload">새로 고침</button>
+      <button class="icon-btn" data-upd="close" title="닫기" aria-label="닫기">${icon("x")}</button>`;
+    bar.querySelector('[data-upd="reload"]').onclick = () => location.reload();
+    bar.querySelector('[data-upd="close"]').onclick = () => { try { localStorage.setItem(UPD_SKIP_KEY, build); } catch (e) { /* 무시 */ } bar.remove(); };
+  }
+  function watchUpdate() {
+    checkUpdate();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
+    setInterval(checkUpdate, UPD_EVERY);
+  }
+
+  function refreshRailFoot() { if (opts && opts.railFoot && app.querySelector(".rail-foot")) app.querySelector(".rail-foot").innerHTML = installBtn() + opts.railFoot(); }
+
+  /* 앱 설치 단추 (Plans Common GUI 「설치와 기기 사본」) — 레일 맨 아래. 설치해서 연 창(standalone)에서는 숨긴다.
+     크롬 · 엣지 · 안드로이드: beforeinstallprompt 를 받아 두었다가 누르면 설치 창. iOS 사파리: 「공유 → 홈 화면에 추가」 안내 */
+  let installEvt = null;
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isIos = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  function installBtn() {
+    if (standalone() || !(installEvt || isIos())) return "";
+    return `<button class="rail-btn" data-shell="install" title="앱 설치" aria-label="앱 설치">${icon("download")}<span class="rail-lbl">설치</span></button>`;
+  }
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; refreshRailFoot(); });
+  addEventListener("appinstalled", () => { installEvt = null; refreshRailFoot(); toast("설치했습니다 — 홈 화면에서 여세요"); });
+  document.addEventListener("click", async e => {
+    if (!e.target.closest('[data-shell="install"]')) return;
+    if (installEvt) { const ev = installEvt; installEvt = null; ev.prompt(); try { await ev.userChoice; } catch (er) { /* 닫음 */ } refreshRailFoot(); return; }
+    modal(`<div style="text-align:center"><h3 style="margin:0 0 8px">홈 화면에 추가</h3>
+      <p>사파리 아래쪽의 <b>공유</b> 단추(${icon("share", "ic-14")})를 누르고<br><b>「홈 화면에 추가」</b>를 고르세요.</p>
+      <p class="muted" style="font-size:12px">설치하면 주소창 없이 열리고, 미리 받은 일정은 통신 없이도 볼 수 있습니다</p>
+      <div class="row-actions" style="justify-content:center;margin-top:14px"><button class="btn" onclick="Shell.closeModal()">닫기</button></div></div>`, true);
+  });
   // 화면을 옮길 때마다 레일 주소를 기본(#/<id>)으로 되돌린다. 지도처럼 플랜을 보는 화면은 setRailHref로 그 플랜 주소를 건다
   function setRail(id) { app.querySelectorAll("[data-rail]").forEach(b => { b.classList.toggle("on", b.dataset.rail === id); b.setAttribute("href", "#/" + b.dataset.rail); }); }
   /* 플랜 안에서만 보이는 레일 칸(일정 · 관리자 · 고객정보 · 고객 · 홍보 · 긴급 — app.js 가 planRail 로 넘긴다).
@@ -199,10 +265,8 @@ Object.assign(window.Shell, (function () {
   function wireActs(box) {
     box.querySelectorAll("[data-pa]").forEach(b => b.onclick = async () => {
       const k = b.dataset.pa;
-      if (k === "share") {
-        if (navigator.share && isNarrow()) navigator.share({ title: document.title, url: location.href }).catch(() => {});
-        else copyText(location.href, "이 페이지 주소를 복사했습니다");
-      } else if (k === "pin") {
+      if (k === "share") { closeSettings(); shareSheet(); }
+      else if (k === "pin") {
         const on = isPinnedHere();
         try { if (on) localStorage.removeItem(HOME_KEY); else localStorage.setItem(HOME_KEY, location.hash); } catch (e) { /* 무시 */ }
         toast(on ? "고정을 풀었습니다 — 다시 열면 기본 화면" : "고정했습니다 — 다시 열면 이 화면으로 시작합니다 (앞의 고정은 풀림)");
@@ -220,52 +284,81 @@ Object.assign(window.Shell, (function () {
       }
     });
   }
+  /* 설정 (Plans Common GUI 「설정」) — 둘로 나눈다
+   *  · 현재 화면 설정 판(헤더 톱니): 1행 추가 기능 아이콘(휴대폰) → 「이 화면」 → 테마 디스크 → 「설정 페이지로 →」
+   *    헤더 바로 아래에서 0.25초에 내려오고, 판 밖은 흐리게(blur 6px) 덮는다 — 헤더는 흐리게 하지 않는다
+   *  · 설정 페이지(#/settings, 레일 톱니): 공통 항목(테마 · 지도 앱 · 글자 크기 · 글꼴 · 강조색) → 앱 고유 항목
+   *  · 고객 공유 화면(bare)은 설정 페이지가 없으니 판에 모든 설정
+   *  모든 값은 고르는 즉시 적용하고 이 기기에만 기억한다(util.js readSettings · saveSettings) */
+  const FONT_OPTS = [["base", "기본"], ["system", "시스템 고딕"], ["serif", "명조"]];
+  const ACCENT_OPTS = [["base", "기본(테마)", "var(--fg)"], ["blue", "파랑", "#2456a6"], ["orange", "주황", "#c4621a"], ["purple", "보라", "#6b3fa0"], ["red", "빨강", "#b3261e"]];
+  const SIZE_OPTS = [[0.92, "작게"], [1, "보통"], [1.12, "크게"]];
+  const sizeOf = v => SIZE_OPTS.reduce((b, o) => Math.abs(o[0] - (v || 1)) < Math.abs(b[0] - (v || 1)) ? o : b)[0];   // 예전 값(0.9 · 1.15)은 가까운 칸으로
   function themeHtml(s) {
-    return `<div class="row" style="display:block"><div style="margin-bottom:6px">테마</div>
-        <div class="themes">${THEMES.map(([v, l]) => `<button data-theme="${v}" class="${s.theme === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`;
+    return `<div class="set-sec">테마</div>
+        <div class="discs">${THEMES.map(([v, l]) => `<button type="button" data-theme="${v}" class="disc-btn ${(s.theme || "system") === v ? "on" : ""}" aria-pressed="${(s.theme || "system") === v}">
+          <span class="disc disc-${v}"></span><span class="disc-l">${l}</span></button>`).join("")}</div>`;
   }
-  function allSettingsHtml(s) {
+  function commonHtml(s) {
+    const app = s.mapApp || "naver";
+    return themeHtml(s)
+      + `<div class="set-sec">지도 앱 <small class="muted">위치를 누르면 이 앱으로 엽니다</small></div>
+        <div class="apps">${Shell.MAP_APPS.map(([v, l, ch, col]) => `<button type="button" data-mapapp="${v}" class="app-btn ${app === v ? "on" : ""}" aria-pressed="${app === v}">
+          <span class="app-dot" style="background:${col}">${ch}</span><span>${l}</span></button>`).join("")}</div>
+      <div class="row"><span>글자 크기</span>
+        <span class="seg">${SIZE_OPTS.map(([v, l]) => `<button data-fs="${v}" class="${sizeOf(s.fontScale) === v ? "on" : ""}">${l}</button>`).join("")}</span></div>
+      <div class="row"><span>글꼴</span>
+        <span class="seg">${FONT_OPTS.map(([v, l]) => `<button data-font="${v}" class="${(s.font || "base") === v ? "on" : ""}">${l}</button>`).join("")}</span></div>
+      <div class="set-sec">강조색</div>
+        <div class="accents">${ACCENT_OPTS.map(([v, l, c]) => `<button type="button" data-accent="${v}" class="acc ${(s.accent || "base") === v ? "on" : ""}" title="${l}" aria-label="${l}" aria-pressed="${(s.accent || "base") === v}"><span style="background:${c}"></span></button>`).join("")}</div>`;
+  }
+  function appHtml(s) {
     return `${opts.settingsExtra ? opts.settingsExtra() : ""}
       <div class="row"><span>일정 재생 · 일정마다</span>
         <span class="seg">${[2, 3, 5, 8].map(v => `<button data-dwell="${v}" class="${(s.dwell || 3) == v ? "on" : ""}">${v}초</button>`).join("")}</span></div>
       <div class="row"><span>고정 안 하면 지금으로</span>
         <span class="seg">${[5, 10, 20, 30].map(v => `<button data-snap="${v}" class="${(s.snapBack || 10) == v ? "on" : ""}">${v}초</button>`).join("")}</span></div>
       <div class="row"><span>상호 표기</span>
-        <span class="seg">${[["ja", "일본어"], ["ko", "한국어"]].map(([v, l]) => `<button data-pl="${v}" class="${(s.placeLang || "ja") === v ? "on" : ""}">${l}</button>`).join("")}</span></div>
-      <div class="row"><span>글자 크기</span>
-        <span class="seg">${[[0.9, "작게"], [1, "보통"], [1.15, "크게"]].map(([v, l]) => `<button data-fs="${v}" class="${(s.fontScale || 1) == v ? "on" : ""}">${l}</button>`).join("")}</span></div>
-      ${themeHtml(s)}`;
+        <span class="seg">${[["ja", "일본어"], ["ko", "한국어"]].map(([v, l]) => `<button data-pl="${v}" class="${(s.placeLang || "ja") === v ? "on" : ""}">${l}</button>`).join("")}</span></div>`;
   }
-  // 버튼을 누르면 저장 · 적용하고 rerender()로 다시 그린다 (상호 표기는 화면을 다시 연다)
+  const allSettingsHtml = s => commonHtml(s) + `<div class="set-sec">이 앱</div>` + appHtml(s);
+  // 버튼을 누르면 저장 · 적용하고 rerender()로 다시 그린다 (상호 표기 · 지도 앱은 화면을 다시 연다 — 링크가 바뀐다)
   function wireSettings(box, rerender) {
     const s = readSettings();
     const set = (k, v, apply) => { s[k] = v; saveSettings(s); if (apply) applySettings(s); rerender(); };
+    const reopen = () => window.dispatchEvent(new HashChangeEvent("hashchange"));
     box.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => set("theme", b.dataset.theme, true));
     box.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => set("fontScale", +b.dataset.fs, true));
+    box.querySelectorAll("[data-font]").forEach(b => b.onclick = () => set("font", b.dataset.font, true));
+    box.querySelectorAll("[data-accent]").forEach(b => b.onclick = () => set("accent", b.dataset.accent, true));
+    box.querySelectorAll("[data-mapapp]").forEach(b => b.onclick = () => { set("mapApp", b.dataset.mapapp); if (!location.hash.startsWith("#/settings")) reopen(); });
     box.querySelectorAll("[data-dwell]").forEach(b => b.onclick = () => set("dwell", +b.dataset.dwell));
     box.querySelectorAll("[data-snap]").forEach(b => b.onclick = () => set("snapBack", +b.dataset.snap));
-    box.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { s.placeLang = b.dataset.pl; saveSettings(s); document.getElementById("settings-pop").classList.remove("open"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    box.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { s.placeLang = b.dataset.pl; saveSettings(s); closeSettings(); rerender(); reopen(); });
     if (opts.onSettings) opts.onSettings(box);
   }
   function renderPop() {
     const pop = document.getElementById("settings-pop"), s = readSettings(), full = !opts.settingsPage;
-    pop.innerHTML = actsHtml() + (full ? allSettingsHtml(s) : themeHtml(s))
-      + (full ? `<div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`
-        : `<a class="pop-more" href="#/settings">상세 설정 ${icon("chevron-right", "ic-14")}</a>`);
-    if (headerExtra) { headerExtra.classList.add("pop-extra"); pop.querySelector(".pop-acts").after(headerExtra); }
+    pop.innerHTML = actsHtml()
+      + (full ? allSettingsHtml(s) + `<div class="muted" style="font-size:12px;margin-top:8px">${window.AppVersion} · ${window.SiteVersion}</div>`
+        : `<div class="set-sec">이 화면</div><div class="pop-here">${headerExtra ? "" : `<p class="muted" style="font-size:13px;margin:2px 0 4px">이 화면에만 해당하는 설정은 없습니다</p>`}</div>`
+          + themeHtml(s) + `<a class="pop-more" href="#/settings">설정 페이지로 ${icon("chevron-right", "ic-14")}</a>`);
+    if (headerExtra && !full) { headerExtra.classList.add("pop-extra"); pop.querySelector(".pop-here").appendChild(headerExtra); }
+    else if (headerExtra) { headerExtra.classList.add("pop-extra"); pop.querySelector(".pop-acts").after(headerExtra); }
     wireSettings(pop, renderPop); wireActs(pop);
-    const more = pop.querySelector(".pop-more"); if (more) more.onclick = () => pop.classList.remove("open");
+    const more = pop.querySelector(".pop-more"); if (more) more.onclick = () => closeSettings();
   }
+  function closeSettings() { const pop = document.getElementById("settings-pop"); if (pop) pop.classList.remove("open"); app && app.classList.remove("pop-open"); }
   function toggleSettings() {
     const pop = document.getElementById("settings-pop");
-    if (!pop.classList.contains("open")) renderPop();
-    pop.classList.toggle("open");
+    if (pop.classList.contains("open")) return closeSettings();
+    renderPop(); pop.classList.add("open"); app.classList.add("pop-open");
   }
-  // 설정 페이지: 모든 설정 + 돌아가기(들어오기 전 화면으로)
+  // 설정 페이지: 제목 줄 오른쪽 끝에 되돌아가기(들어오기 전 화면, 없으면 플랜 목록) · 모든 설정은 고르는 즉시 적용
   function settingsPage(el, backHref) {
     const draw = () => {
-      el.innerHTML = `<div class="spread"><div><h1>설정</h1><p class="sub">이 기기(브라우저)에만 저장됩니다</p></div>
-          <a class="btn" href="${esc(backHref || "#/plans")}">${icon("chevron-left", "ic-14")} 돌아가기</a></div>
+      el.innerHTML = `<div class="spread"><div><h1>설정</h1><p class="sub">이 기기(브라우저)에만 저장됩니다 · 고르는 즉시 적용</p></div>
+          <a class="icon-btn" href="${esc(backHref || "#/plans")}" title="돌아가기" aria-label="돌아가기">${icon("chevron-left")}</a></div>
         <div class="card set-page">${allSettingsHtml(readSettings())}</div>
         <p class="muted" style="font-size:12px">${window.AppVersion} · ${window.SiteVersion}</p>`;
       wireSettings(el.querySelector(".set-page"), draw);
@@ -282,6 +375,89 @@ Object.assign(window.Shell, (function () {
     app.classList.toggle("map-fixed", fixed);
     if (b) { b.classList.toggle("on", fixed); b.title = fixed ? "지도 고정 풀기" : "지도 고정"; b.setAttribute("aria-label", b.title); }
     window.dispatchEvent(new Event("resize"));
+  }
+
+  /* 아래 서랍 (Plans Common GUI 「서랍」 › 아래 서랍) — document.body 에 붙는다(portal). 하나만 열린다.
+   *  처음 높이(peek) = 주요 칸(main) 아래 20px까지. 손잡이 · 머리를 위로 반 넘게 끌면 자세히(전체), 자세히에서 내리면 peek,
+   *  peek 에서 90px 넘게 더 내리면 닫힌다. 바깥(--scrim)을 누르거나 Esc 로도 닫는다. 끄는 동안 글은 선택되지 않는다.
+   *  o: { title, main: 주요 칸 html, more: 자세히 html, wire(box), onClose } → { el, close } */
+  let curSheet = null;
+  function sheet(o) {
+    if (curSheet) curSheet.close(true);
+    const scrim = document.createElement("div"), sh = document.createElement("div");
+    scrim.className = "sheet-scrim"; sh.className = "sheet"; sh.setAttribute("role", "dialog"); sh.setAttribute("aria-label", o.title || "자세히");
+    sh.innerHTML = `<div class="sheet-grip" aria-hidden="true"><span></span></div>
+      <div class="sheet-head"><b class="sheet-title">${esc(o.title || "")}</b>
+        <button class="icon-btn" data-sheet="close" title="닫기" aria-label="닫기">${icon("x")}</button></div>
+      <div class="sheet-body"><div class="sheet-main">${o.main || ""}</div>${o.more ? `<div class="sheet-more">${o.more}</div>` : ""}</div>`;
+    document.body.append(scrim, sh);
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let full = 0, peek = 0, y = 0, state = "peek", closed = false;
+    const place = (v, anim) => { y = Math.max(0, Math.min(full, v)); sh.style.transition = anim && !reduce ? "transform .25s ease" : "none"; sh.style.transform = `translateY(${y}px)`; };
+    function measure() {
+      full = sh.offsetHeight;
+      const m = sh.querySelector(".sheet-main");
+      const p = m.offsetTop + m.offsetHeight + 20 + sh.querySelector(".sheet-body").offsetTop;
+      peek = Math.min(full, p);
+      return full - peek;   // peek 일 때 내려가 있는 거리
+    }
+    function close(now) {
+      if (closed) return; closed = true; curSheet = null;
+      document.removeEventListener("keydown", onKey);
+      const done = () => { scrim.remove(); sh.remove(); if (o.onClose) o.onClose(); };
+      if (now || reduce) return done();
+      scrim.classList.remove("show"); place(full + 40, true); setTimeout(done, 250);
+    }
+    const onKey = e => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    scrim.onclick = () => close();
+    sh.querySelector('[data-sheet="close"]').onclick = () => close();
+    // 끌기: 손잡이 · 머리에서 시작
+    let drag = null;
+    const down = e => { if (e.target.closest("button, a")) return; drag = { y0: e.clientY, from: y }; sh.classList.add("dragging"); sh.setPointerCapture(e.pointerId); };
+    const move = e => { if (drag) place(drag.from + (e.clientY - drag.y0)); };
+    const up = e => {
+      if (!drag) return;
+      const dy = e.clientY - drag.y0, peekY = full - peek; drag = null; sh.classList.remove("dragging");
+      if (state === "peek") {
+        if (dy > 90) return close();
+        if (dy < -peekY / 2) { state = "full"; place(0, true); } else place(peekY, true);
+      } else {
+        if (dy > peekY + 90) return close();
+        if (dy > 40) { state = "peek"; place(peekY, true); } else place(0, true);
+      }
+    };
+    [".sheet-grip", ".sheet-head"].forEach(s => sh.querySelector(s).addEventListener("pointerdown", down));
+    sh.addEventListener("pointermove", move); sh.addEventListener("pointerup", up); sh.addEventListener("pointercancel", up);
+    if (o.wire) o.wire(sh);
+    // 아래에서 올라오며 peek 자리에 선다
+    place(sh.offsetHeight + 40); const peekY = measure();
+    requestAnimationFrame(() => { scrim.classList.add("show"); place(peekY, true); });
+    curSheet = { el: sh, close };
+    return curSheet;
+  }
+  const closeSheet = () => { if (curSheet) curSheet.close(); };
+
+  /* 공유 서랍 (Plans Common GUI 「서랍」 › 공유 서랍) — 헤더 · 설정 판의 공유 아이콘
+   *  1 지금 주소 · (고객 공유 화면 주소) · 2 주소 복사 · 3 다른 앱으로 공유(되는 브라우저만) · 4 공유 범위 안내
+   *  화면이 setShareInfo({ note, extra: [{ label, url }] }) 로 안내 · 덧붙일 주소를 넘긴다(화면을 옮기면 app.js 가 비운다) */
+  let shareInfo = null;
+  function setShareInfo(o) { shareInfo = o || null; }
+  function shareSheet() {
+    const url = location.href, info = shareInfo || {};
+    const line = (label, u, k) => `<div class="share-url"><span class="muted">${esc(label)}</span><span class="u" title="${esc(u)}">${esc(u)}</span>
+        <button class="btn sm" data-copy="${k}">${icon("copy", "ic-14")} 주소 복사</button></div>`;
+    const urls = [url, ...(info.extra || []).map(x => x.url)];
+    sheet({
+      title: "이 페이지 공유",
+      main: line("이 화면", url, 0) + (info.extra || []).map((x, i) => line(x.label, x.url, i + 1)).join("")
+        + (navigator.share ? `<button class="btn" data-share>${icon("share", "ic-14")} 다른 앱으로 공유</button>` : "")
+        + `<p class="muted share-note">${esc(info.note || "로그인한 사람 중 이 화면을 볼 수 있는 사람만 열 수 있습니다")}</p>`,
+      wire: box => {
+        box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copyText(urls[+b.dataset.copy], "복사했습니다"));
+        const sb = box.querySelector("[data-share]"); if (sb) sb.onclick = () => navigator.share({ title: document.title, url }).catch(() => {});
+      }
+    });
   }
 
   function copyText(text, okMsg) {
@@ -307,5 +483,5 @@ Object.assign(window.Shell, (function () {
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), opts.ms || 2400);
   }
 
-  return { mount, setRail, setRailHref, setPlanRail, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, clearHome, setTitle, setPanel, view, freshView, setTabs, refreshRailFoot, toast, modal, closeModal, copyText, ck };
+  return { mount, closeSettings, sheet, closeSheet, setShareInfo, setRail, setRailHref, setPlanRail, setHeaderExtra, setMapFix, settingsPage, setPrefetch, pinnedHome, clearHome, setTitle, setPanel, view, freshView, setTabs, refreshRailFoot, toast, modal, closeModal, copyText, ck };
 })());

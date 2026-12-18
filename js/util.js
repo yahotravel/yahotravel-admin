@@ -34,6 +34,8 @@ window.Shell = (function () {
     map: '<path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3zM9 3v15M15 6v15"/>',
     navigation: '<path d="M3 11 22 2l-9 19-2-8-8-2z"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+    minus: '<path d="M5 12h14"/>',
     maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
     minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
     layers: '<path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>',
@@ -70,17 +72,46 @@ window.Shell = (function () {
     catch (e) { return { theme: "system", fontScale: 1 }; }
   }
   function saveSettings(s) { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* 저장 실패해도 동작 */ } }
+  /* 공통 설정 값 (Plans Common GUI 「설정」 › 공통 항목) — 고르는 즉시 적용, 이 기기에만 기억
+       mapApp: 위치를 누를 때 여는 지도 앱 · font: 글꼴 · accent: 강조색(기본 = 테마의 글자색) */
+  const FONTS = {
+    base: "",   // tokens.css 의 기본(IBM Plex)
+    system: "system-ui, -apple-system, 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif",
+    serif: "'Noto Serif KR', 'Nanum Myeongjo', 'Batang', '바탕', 'Yu Mincho', serif"
+  };
+  const ACCENTS = { base: "", blue: "#2456a6", orange: "#c4621a", purple: "#6b3fa0", red: "#b3261e" };
   function applySettings(s) {
     const root = document.documentElement;
     if (s.theme && s.theme !== "system") root.setAttribute("data-skin", s.theme); else root.removeAttribute("data-skin");
     root.style.setProperty("--font-scale", s.fontScale || 1);
+    // 표에 직접 적은 이름만 (아래 pick 은 이 줄보다 늦게 정의되어 여기서는 쓰지 못한다)
+    const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : "";
+    const f = own(FONTS, s.font); if (f) root.style.setProperty("--font-body", f); else root.style.removeProperty("--font-body");
+    const a = own(ACCENTS, s.accent);
+    if (a) { root.style.setProperty("--accent", a); root.style.setProperty("--on-accent", "#ffffff"); }
+    else { root.style.removeProperty("--accent"); root.style.removeProperty("--on-accent"); }
+    syncThemeColor();
   }
+  /* 폰 시스템 막대(WebApp Common GUI 「설치」 › 폰 시스템 막대): Android 위 막대 색 = 지금 테마의 헤더 바탕(--sunken).
+     index.html 은 처음에 밝게 · 어둡게 두 줄(media)로 두고, 앱이 뜨면 지금 테마 값 한 줄로 바꾼다.
+     테마가 「시스템」이면 기기의 밝게 · 어둡게가 바뀔 때 다시 맞춘다 */
+  function syncThemeColor() {
+    const c = getComputedStyle(document.documentElement).getPropertyValue("--sunken").trim();
+    if (!c) return;
+    const metas = document.querySelectorAll('meta[name="theme-color"]');
+    if (!metas.length) return;
+    metas.forEach((m, i) => { if (i) m.remove(); });
+    metas[0].removeAttribute("media"); metas[0].setAttribute("content", c);
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncThemeColor);
   applySettings(readSettings());
 
-  /* 화면 폭 기준(px, 그 폭 이하일 때) — css/app.css 의 @media 값과 같은 다섯 가지뿐이다 (tools/version.mjs --check 가 맞는지 본다)
-     phone: 휴대폰 한 줄 배치 · mapNote: 지도 출처 글 숨김 · 범례 접음 · nowStack: (예전 「지금」 탭용 — 지금은 쓰는 곳 없음) ·
-     drawer: 레일 · 패널이 서랍으로 · mapStack: 지도와 목록이 위아래로 */
-  const BP = { phone: 560, mapNote: 600, nowStack: 900, drawer: 960, mapStack: 1100 };
+  /* 폭 기준(px, 그 폭 이하일 때) — css/app.css 의 @media · @container 값과 같은 네 가지뿐이다 (tools/version.mjs --check 가 맞는지 본다)
+     WebApp Common GUI 「한눈에 보기」 › 폭 기준은 한 곳에: 부분의 배치는 창이 아니라 그 부분이 놓인 상자(본문) 폭으로 바꾼다.
+     phone: 휴대폰 한 줄 배치(창 폭) · mapNote: 지도 출처 글 숨김 · 범례 접음(창 폭) ·
+     drawer: 레일 · 패널이 서랍으로(창 폭 — 화면 틀의 기준이라 창 폭 그대로)
+     side: 본문 상자 폭 — 이보다 넓으면 지도와 목록을 나란히, 좁으면 위아래로(css @container body · Shell.stacked) */
+  const BP = { phone: 560, mapNote: 600, side: 900, drawer: 960 };
   const mq = name => matchMedia(`(max-width: ${BP[name]}px)`);
 
   /* ---------- 공통 계산 ---------- */
@@ -136,8 +167,20 @@ window.Shell = (function () {
     const name = (p.ja || p.name || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
     return [name, p.addr].filter(Boolean).join(" ") || `${p.lat},${p.lon}`;
   }
+  /* 지도 앱으로 열기 (Plans Common GUI 「지도」 › 지도 앱으로 열기) — 설정 「지도 앱」(기본 네이버)
+     좌표가 있으면 좌표와 이름을, 없으면 주소 글을 넘긴다. 네이버는 안드로이드에서 앱(intent, 앱이 없으면 스토어), 그 밖에서는 웹 검색 */
+  const MAP_APPS = [["naver", "네이버 지도", "N", "#03c75a"], ["kakao", "카카오맵", "K", "#fee500"], ["google", "구글 지도", "G", "#4285f4"]];
+  const mapAppName = () => (MAP_APPS.find(a => a[0] === readSettings().mapApp) || MAP_APPS[0])[1];
   function mapsLink(p) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery(p))}`;
+    const app = (readSettings().mapApp || "naver"), q = placeQuery(p), enc = encodeURIComponent;
+    const name = (p.ja || p.name || "").replace(/\s*\([^)]*\)\s*$/, "").trim() || q, hasPt = typeof p.lat === "number" && typeof p.lon === "number";
+    if (app === "kakao") return hasPt ? `https://map.kakao.com/link/map/${enc(name)},${p.lat},${p.lon}` : `https://map.kakao.com/link/search/${enc(q)}`;
+    if (app === "naver") {
+      if (hasPt && /Android/i.test(navigator.userAgent))
+        return `intent://place?lat=${p.lat}&lng=${p.lon}&name=${enc(name)}&appname=${enc(location.hostname)}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`;
+      return `https://map.naver.com/p/search/${enc(q)}`;
+    }
+    return `https://www.google.com/maps/search/?api=1&query=${enc(q)}`;
   }
 
   /** 전화 링크: 해외에서 누를 때를 위해 국제 번호(+81 · +82)를 쓴다 */
@@ -188,5 +231,5 @@ window.Shell = (function () {
   }
 
   return { icon, readSettings, saveSettings, applySettings, BP, mq,
-    won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, kindOf, kindClass, pick, esc, loadScript, DAY_MS, isoDate, parseDate, todayLocal, mapsLink, telHref, dirLink, fmtDate, todayIso, csv, nights, STATUS, statusOf, planColor, setPlanOrder, placeName, telSearch };
+    MAP_APPS, mapAppName, won, yen, num, toMin, hhmm, dur, haversine, dayColor, KIND, kindOf, kindClass, pick, esc, loadScript, DAY_MS, isoDate, parseDate, todayLocal, mapsLink, telHref, dirLink, fmtDate, todayIso, csv, nights, STATUS, statusOf, planColor, setPlanOrder, placeName, telSearch };
 })();

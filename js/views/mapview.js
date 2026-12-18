@@ -176,8 +176,10 @@ window.MapView = (function () {
     };
     // svg 좌표(viewBox = 상자 크기)로 바꾼다
     const at = (cx, cy) => { const r = box.querySelector("svg").getBoundingClientRect(); return [cx - r.left, cy - r.top]; };
-    box.addEventListener("wheel", e => { if (!e.target.closest("svg")) return; e.preventDefault(); const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
-    box.addEventListener("pointerdown", e => { if (!e.target.closest("svg")) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
+    // 손바닥 잠금 (Plans Common GUI 「지도」): 켰을 때만 끌기 · 휠 · 두 손가락 · 두 번 눌러 확대
+    const hand = () => box.classList.contains("hand-on");
+    box.addEventListener("wheel", e => { if (!e.target.closest("svg") || !hand()) return; e.preventDefault(); const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    box.addEventListener("pointerdown", e => { if (!e.target.closest("svg") || !hand()) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
     box.addEventListener("pointermove", e => {
       const q = ptrs.get(e.pointerId); if (!q) return;
       if (ptrs.size === 1) {
@@ -197,11 +199,12 @@ window.MapView = (function () {
     box.addEventListener("click", e => {
       if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; return; }
       const b = e.target.closest("[data-z]"); if (!b) return;
+      if (b.dataset.z === "hand") { const on = !hand(); box.classList.toggle("hand-on", on); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); return; }
       const svg = box.querySelector("svg"), W = svg.viewBox.baseVal.width, H = svg.viewBox.baseVal.height;
       if (b.dataset.z === "reset") { Object.assign(box._v, { k: 1, tx: 0, ty: 0 }); box._redraw(); }
       else zoomAt(W / 2, H / 2, b.dataset.z === "in" ? 1.6 : 1 / 1.6);
     }, true);
-    box.addEventListener("dblclick", e => { if (!e.target.closest("svg")) return; const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, 1.8); });
+    box.addEventListener("dblclick", e => { if (!e.target.closest("svg") || !hand()) return; const [x, y] = at(e.clientX, e.clientY); zoomAt(x, y, 1.8); });
   }
 
   // 큰 지도(#jp-all)에 작은 지도가 지금 보는 영역을 빨간 테두리로. 끌기 · 확대하는 동안에도 따라 움직인다
@@ -294,7 +297,7 @@ window.MapView = (function () {
       marks.forEach((m, i) => { const lb = labels[i]; if (lb) out += `<text class="map-label" x="${lb.x}" y="${lb.y}" text-anchor="${lb.anchor}"><title>${esc(m.full)}</title>${esc(m.text)}</text>`; });
     }
     box.innerHTML = `<div class="jp-title">${p.pref_codes.map(c2 => window.JAPAN_PREFS[c2]?.name).join(" · ")} · 방문 시정촌 ${visit.size}곳</div><svg class="jp-zsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="방문 지역 확대 지도 — 끌어서 옮기고 휠 · 두 손가락으로 확대"><g class="vw">${out}</g></svg>${note}
-      <div class="jp-zctl"><button type="button" class="icon-btn" data-z="in" title="확대" aria-label="확대">+</button><button type="button" class="icon-btn" data-z="out" title="축소" aria-label="축소">−</button><button type="button" class="icon-btn" data-z="reset" title="처음 크기로" aria-label="처음 크기로" ${v.k === 1 && !v.tx && !v.ty ? "disabled" : ""}>⟲</button></div>`;
+      <div class="jp-zctl"><button type="button" class="icon-btn${box.classList.contains("hand-on") ? " on" : ""}" data-z="hand" title="손바닥 — 켜야 지도를 끌고 확대합니다" aria-label="손바닥" aria-pressed="${box.classList.contains("hand-on")}">${Shell.icon("hand", "ic-14")}</button><button type="button" class="icon-btn map-zbtn" data-z="in" title="확대" aria-label="확대">+</button><button type="button" class="icon-btn map-zbtn" data-z="out" title="축소" aria-label="축소">−</button><button type="button" class="icon-btn" data-z="reset" title="처음 크기로" aria-label="처음 크기로" ${v.k === 1 && !v.tx && !v.ty ? "disabled" : ""}>⟲</button></div>`;
     bindZoomPan(box); markView(box);
     // 아직 못 받은 도로 칸이 있으면 받아서 한 번 더 그린다
     Promise.all([TripMap.loadTiles(vb, "main"), detail ? TripMap.loadTiles(vb, "detail") : false]).then(([a, b2]) => { if ((a || b2) && box.isConnected && box.dataset.plan === p.id) drawZoom(box, plans, itin); });

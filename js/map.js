@@ -263,20 +263,22 @@ window.TripMap = (function () {
     options = options || {};
     const plan = options.plan, T = plan.itinerary, AREAS = T.areas || [];
     const dayColor = d => Shell.dayColor(d, T.dayPalette);
-    const state = { mode: "svg", day: null, car: null, focus: null, legend: !Shell.mq("mapNote").matches, full: false };   // 휴대폰은 범례를 처음에 숨김
+    const state = { mode: "svg", day: null, car: null, focus: null, legend: !Shell.mq("mapNote").matches, full: false, hand: false };   // hand: 손바닥(끌기 · 휠 · 두 손가락) — 처음엔 멈춤   // 휴대폰은 범례를 처음에 숨김
     el.classList.add("map-card");
     el.innerHTML = `
       <div class="map-body">
         <svg class="map" role="img" aria-label="일정 지도"></svg>
         <div class="leaflet-host" hidden></div>
         <div class="map-src">出典：国土数値情報（行政区域データ）国土交通省 · 加工</div>
-        <div class="map-ctrl">
-          <button class="icon-btn" data-m="full" title="전체 화면" aria-label="전체 화면">${Shell.icon("maximize")}</button>
-          <button class="icon-btn" data-m="api" title="실제 지도 (OpenStreetMap)" aria-label="실제 지도">${Shell.icon("layers")}</button>
+        <div class="map-ctrl" role="toolbar" aria-label="지도 리모컨">
+          <button class="icon-btn" data-m="hand" title="손바닥 — 켜야 지도를 끌고 확대합니다" aria-label="손바닥" aria-pressed="false">${Shell.icon("hand")}</button>
+          <button class="icon-btn map-zbtn" data-m="zin" title="확대" aria-label="확대">${Shell.icon("plus")}</button>
+          <button class="icon-btn map-zbtn" data-m="zout" title="축소" aria-label="축소">${Shell.icon("minus")}</button>
+          <button class="icon-btn" data-m="reset" title="전체 보기" aria-label="전체 보기">${Shell.icon("rotate-ccw")}</button>
+          <span class="map-ctrl-sep" aria-hidden="true"></span>
           <button class="icon-btn${state.legend ? "" : " on"}" data-m="legend" title="범례" aria-label="범례">${Shell.icon("info")}</button>
-          <button class="icon-btn" data-m="zin" title="확대" aria-label="확대">${Shell.icon("plus")}</button>
-          <button class="icon-btn" data-m="zout" title="축소" aria-label="축소"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-          <button class="icon-btn" data-m="reset" title="처음으로" aria-label="처음으로">${Shell.icon("rotate-ccw")}</button>
+          <button class="icon-btn" data-m="api" title="지도 바꾸기 (행정경계 ↔ 거리 지도)" aria-label="지도 바꾸기">${Shell.icon("layers")}</button>
+          <button class="icon-btn" data-m="full" title="크게 보기" aria-label="크게 보기">${Shell.icon("maximize")}</button>
         </div>
         <div class="map-tip"></div>
         <div class="map-legend"${state.legend ? "" : " hidden"}>${T.dateLabels.map((l, i) => `<div><i style="background:${dayColor(i + 1).mid}"></i>${i + 1}일차 ${Shell.esc(l)}</div>`).join("")}
@@ -290,6 +292,7 @@ window.TripMap = (function () {
     el.querySelector(".map-ctrl").addEventListener("click", e => {
       const b = e.target.closest("[data-m]"); if (!b) return;
       const m = b.dataset.m;
+      if (m === "hand") { setHand(!state.hand); return; }
       if (m === "full") {
         state.full = !state.full; el.classList.toggle("full", state.full);
         b.innerHTML = Shell.icon(state.full ? "minimize" : "maximize"); b.classList.toggle("on", state.full);
@@ -305,6 +308,19 @@ window.TripMap = (function () {
         state.focus = null; view.z = 1; view.tx = 0; view.ty = 0; if (options.onReset) options.onReset(); redraw(true);
       }
     });
+    /* 손바닥 잠금 (Plans Common GUI 「지도」 › 리모컨과 손바닥 잠금) — 꺼져 있으면 지도 위에서도 화면이 굴러가고,
+       켜면 끌기 · 휠 · 두 손가락 · 두 번 눌러 확대를 받는다. 확대 · 축소 · 전체 보기 단추는 꺼져 있어도 된다 */
+    function setHand(on) {
+      state.hand = on; el.classList.toggle("hand-on", on);
+      const hb = el.querySelector('[data-m="hand"]'); hb.classList.toggle("on", on); hb.setAttribute("aria-pressed", on);
+      if (leaflet) ["dragging", "scrollWheelZoom", "touchZoom", "doubleClickZoom"].forEach(k => leaflet[k] && leaflet[k][on ? "enable" : "disable"]());
+    }
+    // 끝까지 확대 · 축소했으면 그 단추를 흐리게
+    function zoomEnds() {
+      const zi = el.querySelector('[data-m="zin"]'), zo = el.querySelector('[data-m="zout"]');
+      if (state.mode === "api" && leaflet) { zi.disabled = leaflet.getZoom() >= leaflet.getMaxZoom(); zo.disabled = leaflet.getZoom() <= leaflet.getMinZoom(); }
+      else { zi.disabled = view.z >= 40; zo.disabled = view.z <= 1; }
+    }
     // 문서에 거는 단축키 · 크기 지켜보기는 destroy() 에서 거둔다 (안 거두면 지도를 열 때마다 하나씩 쌓인다)
     const onKey = e => { if (e.key === "Escape" && state.full) el.querySelector('[data-m="full"]').click(); };
     document.addEventListener("keydown", onKey);
@@ -324,15 +340,16 @@ window.TripMap = (function () {
       const z = Math.min(40, Math.max(1, view.z * f)); f = z / view.z;
       view.tx = px - (px - view.tx) * f; view.ty = py - (py - view.ty) * f; view.z = z;
       if (z === 1) { view.tx = 0; view.ty = 0; }
-      redrawSoon();
+      redrawSoon(); zoomEnds();
     }
     svg.addEventListener("wheel", e => {
-      if (state.mode !== "svg") return;
+      if (state.mode !== "svg" || !state.hand) return;
       e.preventDefault(); const r = svg.getBoundingClientRect();
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
     const ptrs = new Map(); let pinch = null;
-    svg.addEventListener("pointerdown", e => { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
+    svg.addEventListener("dblclick", e => { if (state.mode !== "svg" || !state.hand) return; const r = svg.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, 1.8); });
+    svg.addEventListener("pointerdown", e => { if (!state.hand) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (ptrs.size === 2) pinch = null; });
     svg.addEventListener("pointermove", e => {
       const p = ptrs.get(e.pointerId); if (!p) return;
       if (ptrs.size === 1) {
@@ -442,7 +459,8 @@ window.TripMap = (function () {
       loadLeaflet().then(() => {
         if (gone) return;   // 불러오는 사이에 화면을 떠났다
         if (!leaflet) {
-          leaflet = L.map(host, { zoomControl: true, attributionControl: true });
+          leaflet = L.map(host, { zoomControl: false, attributionControl: true });   // 확대 · 축소는 우리 리모컨으로
+          setHand(state.hand); leaflet.on("zoomend", zoomEnds);
           L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(leaflet);
           lLayers = L.layerGroup().addTo(leaflet);
           fit = true;
@@ -477,6 +495,7 @@ window.TripMap = (function () {
       host.hidden = !api;
       el.querySelector(".map-src").textContent = api ? "" : landMiss ? "지도 바탕을 불러오지 못했습니다 — 통신 상태를 확인한 뒤 다시 열어 주세요" : SRC();
       if (api) drawApi(fit); else drawSvg();
+      zoomEnds();
     }
 
     redraw();

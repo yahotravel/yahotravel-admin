@@ -63,7 +63,24 @@ window.TcView = (function () {
     // 일정 제목에 서류 제목의 첫 낱말(입국 · 세관 · 온천 · 방문 …)이 들어 있으면 그 서류를 바로 열 수 있게 한다
     const docsFor = it => DOCS.map((d, i) => [d, i]).filter(([d]) => { const k = d.title.split(/[\s·()]/)[0]; return k.length >= 2 && (it.title || "").includes(k); });
 
-    el.innerHTML = `<div class="full-grid"><div id="map"></div><div class="card side list-box" id="all-days"></div></div>`;
+    // 지도 바로 위 기간 줄 (Plans Common GUI 「지도」 › 기간 줄과 ◀ ▶ 차례): 왼쪽 기간 · 고른 줄(세모 기둥 글), 오른쪽 ◀ ▶
+    const PLACED = ITEMS.filter(x => { const p = PL[x.kind === "move" ? x.to : x.place]; return p && !p.offmap; });
+    const md = iso => { const x = new Date(iso + "T00:00:00"); return `${String(x.getMonth() + 1).padStart(2, "0")}/${String(x.getDate()).padStart(2, "0")}(${"일월화수목금토"[x.getDay()]})`; };
+    const PERIOD = `${md(T.dates[0])} ~ ${md(T.dates[NDAYS - 1])} [${NDAYS}일]`;
+    el.innerHTML = `<div class="full-grid"><div class="map-col">
+        <div class="period"><div class="prism" aria-live="polite"><div class="prism-in"><span class="pf">${esc(PERIOD)}</span><span class="pf"></span><span class="pf"></span></div></div>
+          <button class="icon-btn" id="pv-prev" title="앞 장소" aria-label="앞 장소">${icon("chevron-left")}</button>
+          <button class="icon-btn" id="pv-next" title="다음 장소" aria-label="다음 장소">${icon("chevron-right")}</button></div>
+        <div id="map"></div></div><div class="card side list-box" id="all-days"></div></div>`;
+    // 세모 기둥 글: 다음 면에 새 글을 적고 위로 120° 돌린다 (움직임 줄이기면 돌리지 않고 바꾼다)
+    let face = 0, prismText = PERIOD;
+    function roll(text) {
+      if (text === prismText) return; prismText = text;
+      const inner = el.querySelector(".prism-in"); if (!inner) return;
+      face++; const f = inner.children[face % 3]; f.textContent = text;
+      inner.style.transform = `rotateX(${face * 120}deg)`;
+      inner.querySelectorAll(".pf").forEach((x, i) => x.classList.toggle("on", i === face % 3));
+    }
     // 재생 막대(날짜 · 이전 · 재생 · 다음 · 지금 · 고정): PC는 지도 위 그대로, 휴대폰(960px 이하)만 헤더 설정 창(톱니) 안에. 헤더에 「지도 고정」
     const bar = document.createElement("div");   // 재생 막대를 잠시 담는 그릇 (막대 자체는 sbar — 설정 창으로 옮겨 다닌다)
     bar.innerHTML = `<div class="card simbar2" id="simbar">
@@ -162,7 +179,7 @@ window.TcView = (function () {
       const proc = needsProc(it) ? procText(it) : "";
       const chips = (isAirport(it) ? airportLinks(it) : "") + (hotelOf(it) ? hotelLinks(it) : "")
         + docs.map(([d, i]) => `<button class="chip" data-doc="${i}">${icon("file-text", "ic-14")} ${esc(d.title)}</button>`).join("")
-        + (tgt && !tgt.offmap && !hotelOf(it) && !isAirport(it) ? `<a class="chip" target="_blank" rel="noopener" href="${it.kind === "move" ? dirLink(tgt) : mapsLink(tgt)}">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")} ${it.kind === "move" ? "구글맵 길 안내" : "구글맵"}</a>` : "");
+        + (tgt && !tgt.offmap && !hotelOf(it) && !isAirport(it) ? `<a class="chip" target="_blank" rel="noopener" href="${it.kind === "move" ? dirLink(tgt) : mapsLink(tgt)}">${icon(it.kind === "move" ? "navigation" : "map-pin", "ic-14")} ${it.kind === "move" ? "구글맵 길 안내" : Shell.mapAppName()}</a>` : "");
       return `<div class="meta">${icon(k[0], "ic-14")} <b>${esc(it.s)} – ${esc(it.e)}</b>${pl && !pl.offmap ? " · " + esc(Shell.placeName(pl)) : ""}${pl && pl.tbd ? " · " + esc(pl.tbd) : ""}</div>
         ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ""}
         ${proc ? `<div class="proc">${icon("check", "ic-14")} <b>수속</b> ${esc(proc)}</div>` : ""}
@@ -207,7 +224,8 @@ window.TcView = (function () {
       $("#pin").classList.toggle("on", st.pin);
       $("#tonow").classList.toggle("on", st.mode === "live");
       $("#sb-days").querySelectorAll("button").forEach(b => b.classList.toggle("on", +b.dataset.d === d));
-      setList($("#all-days"), Itin.timeline(T, { t, sel, detail }));
+      // 휴대폰(960px 이하)은 줄 아래에 펼치지 않고 아래 서랍으로 (Plans Common GUI 「서랍」) — 타임라인은 그대로 보인다
+      setList($("#all-days"), Itin.timeline(T, { t, sel, detail: narrowQ.matches ? null : detail }));
       const nx = S.next;
       map.update({ day: d, car: S.pos ? { lat: S.pos.lat, lon: S.pos.lon } : null, focus: nx ? (nx.place || nx.to) : null });
     }
@@ -248,9 +266,29 @@ window.TcView = (function () {
       if (e.target.closest("a, .chip, .ptl-detail")) return;
       const row = e.target.closest(".ptl-entry[data-item]"); if (!row) return;
       const i = +row.dataset.item;
-      if (sel === i) { sel = null; draw(); return; }
+      if (sel === i && !narrowQ.matches) { sel = null; roll(PERIOD); draw(); return; }
+      rollTo(ITEMS[i]);
       sel = i; jump(ITEMS[i].a);
+      if (narrowQ.matches) openSheet(T.items[i]);
     };
+    const rollTo = x => roll(`${md(T.dates[x.d - 1])} ${x.s} ${x.title || ""}`);
+    // ◀ ▶: 위치 있는 줄을 차례로 고른다 — 타임라인의 그 줄도 골라지고 지도는 그 자리로
+    function step(dir) {
+      const k = sel == null ? -1 : PLACED.findIndex(x => x.i === sel);
+      const n = k < 0 ? (dir > 0 ? 0 : PLACED.length - 1) : Math.min(PLACED.length - 1, Math.max(0, k + dir));
+      const x = PLACED[n]; if (!x) return;
+      sel = x.i; rollTo(x); jump(x.a);
+    }
+    $("#pv-prev").onclick = () => step(-1);
+    $("#pv-next").onclick = () => step(1);
+    // 아래 서랍: 주요 칸(시각 · 장소)은 비어 있어도 보이고(「—」), 비고 · 수속 · 바로가기는 자세히
+    function openSheet(it) {
+      const pl = PL[it.place] || (it.kind === "move" ? PL[it.to] : null);
+      const main = `<div class="meta">${icon(kindOf(it.kind)[0], "ic-14")} <b>${esc(it.s)} – ${esc(it.e)}</b> · ${esc(kindOf(it.kind)[1])}</div>
+        <div class="meta">${icon("map-pin", "ic-14")} ${pl && !pl.offmap ? esc(Shell.placeName(pl)) : "—"}</div>`;
+      Shell.sheet({ title: it.title || "일정", main, more: detail(it).replace(/^<div class="meta">[\s\S]*?<\/div>\s*/, ""),
+        wire: box => wireDocs(box, plan), onClose: () => { sel = null; roll(PERIOD); if (el.isConnected) draw(); } });
+    }
     map = TripMap.create($("#map"), { plan, onPick: (pid, a) => Shell.toast(a ? a.name : Shell.placeName(PL[pid])) });
     // 좁은 화면(지도 위 · 일정 아래): 재생 막대 · 지도 · 일정 상자가 한 화면에 들어가도록 일정 상자 높이를 맞춘다
     function fitList() {
@@ -258,7 +296,7 @@ window.TcView = (function () {
       const box = $("#all-days"), grid = el.querySelector(".full-grid");
       if (!box || !grid || !sc || !el.isConnected) return;
       // 넓은 화면(지도 · 일정 나란히) 또는 지도 고정을 끈 좁은 화면: 상자 높이를 자르지 않는다 (페이지째 스크롤)
-      if (innerWidth > Shell.BP.mapStack || !document.querySelector(".app.map-fixed")) { box.style.maxHeight = ""; return; }
+      if (!document.querySelector(".app.stacked.map-fixed")) { box.style.maxHeight = ""; return; }
       const gap = box.getBoundingClientRect().top - grid.getBoundingClientRect().top;
       box.style.maxHeight = Math.max(200, sc.clientHeight - gap - 12) + "px";
     }

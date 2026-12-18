@@ -26,7 +26,8 @@ window.CalendarView = (function () {
     list.forEach(p => { years.add(+p.start_date.slice(0, 4)); years.add(+p.end_date.slice(0, 4)); });
     const grids = () => [...years].sort((x, y) => y - x).map(y => yearGrid(list, y, sel?.id)).join("");
     el.innerHTML = `<div class="yg-list" id="yg-list">${grids()}</div>
-      <section class="yg-sum" id="yg-sum">${sel ? planSummary(sel) : `<div class="muted">플랜이 없습니다</div>`}</section>`;
+      <section class="yg-sum" id="yg-sum">${sel ? planSummary(sel) : `<div class="muted">플랜이 없습니다</div>`}</section>
+      <p class="muted ev-src">${LAYER_SRC}</p>`;
     // 한국 공휴일 · 일본 공휴일 · 플랜 이름 켜기 / 끄기 (이 브라우저에 기억)
     el.onclick = e => {
       const h = e.target.closest("[data-hol]");
@@ -55,6 +56,11 @@ window.CalendarView = (function () {
       <ol class="yg-days" id="yg-days"></ol>
       <div class="yg-sum-act"><a class="btn sm" href="#/plans/${p.id}">플랜 열기</a><a class="btn sm" href="#/map/${p.id}">지도에서 보기</a></div>`;
   }
+  /* 일정 층 (WebApp Common GUI 「달력」 › 일정 층): 플랜(DB) · 한국 공휴일 · 일본 공휴일 — 층마다 켜고 끄며(이 브라우저에 기억)
+     화면 아래 출처 줄에 층마다 출처 · 이용 조건을 적는다 (공휴일 파일은 tools/holidays-*.mjs 로 만든 정적 파일) */
+  const LAYER_SRC = "층 출처: 플랜 — 야호트래블 행사 관리 DB · "
+    + "한국 공휴일 — Nager.Date 공휴일 API(MIT)에 빠진 대체공휴일을 보탬 · "
+    + "일본 공휴일 — 内閣府「国民の祝日について」(syukujitsu.csv, 정부 표준 이용 약관)";
   const YG_SHOW_KEY = "yaho_admin_yg_show_v1";
   const ygShow = (() => { try { return Object.assign({ kr: true, jp: true, names: true }, JSON.parse(localStorage.getItem(YG_SHOW_KEY) || "{}")); } catch (e) { return { kr: true, jp: true, names: true }; } })();
   // 플랜 칸에 쓰는 대표 이름 — 첫날부터 한 칸에 한 글자, 남는 칸은 비운다

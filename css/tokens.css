@@ -87,6 +87,9 @@
   --link: #1c5cab;
   --font-monospace: var(--font-mono);
   --font-scale: 1;
+  /* 강조색 (Plans Common GUI 「설정」 강조색) — 기본은 테마의 글자색, 설정에서 고르면 util.js 가 <html> style 로 덮는다 */
+  --accent: var(--fg);
+  --on-accent: var(--bg);
   /* 일본 지명 · 출처의 일본 한자(数 · 内 · 国 …)는 맑은 고딕에 없는 글자가 있어 일본어 글꼴과 Noto Sans KR 을 뒤에 둔다.
      일본어 글꼴이 없는 PC(한국어 Windows 기본 상태)에서는 몇 글자가 네모로 보일 수 있다 — 한국어 이름을 함께 적어 둔다 */
   --font-body: 'IBM Plex Sans KR', 'Malgun Gothic', '맑은 고딕', 'Yu Gothic UI', 'Yu Gothic', 'Meiryo', 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans KR', 'Noto Sans CJK KR', system-ui, sans-serif;
