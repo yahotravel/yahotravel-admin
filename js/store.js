@@ -179,8 +179,9 @@ window.Store = (function () {
   //   일정(itinerary)처럼 통째로 덮어쓰는 칸이 그 사이 남이 고친 내용을 지우지 않게 한다.
   // 저장된 줄을 돌려준다(새 updated_at 포함). 부른 쪽은 화면 사본에 그대로 덮어써 내용 · 시각을 함께 맞춘다.
   // 고친 줄이 없으면(남이 먼저 고침 · 권한 없음 · 지워짐) 조용히 넘어가지 않고 오류를 낸다
+  // patch.itin_note: 이번 일정 저장의 근거(선택) — DB 트리거가 일정 변경 이력으로 옮기고 비운다(일정 추적이 있는 DB만, itinTracked)
   async function savePlan(id, patch, readAt) {
-    if (mode === "demo") { Object.assign(demoOf(id).plan, patch); demoSave(); return demoOf(id).plan; }
+    if (mode === "demo") { const { itin_note, ...rest } = patch; Object.assign(demoOf(id).plan, rest); demoSave(); return demoOf(id).plan; }
     const c = await client();
     let q = c.from("plans").update(patch).eq("id", id);
     if (readAt) q = q.eq("updated_at", readAt);
@@ -390,6 +391,36 @@ window.Store = (function () {
     return p;
   }
 
+  /* ---------- 일정 판 번호 · 변경 이력 · 직원용 읽기 주소 ----------
+   * DB(20261218000000_itinerary_versioning.sql)가 정한다: 일정 항목 번호 · 판 번호(plans.itin_version)는 트리거가 붙이고 올린다.
+   * itinTracked(plan): 그 DB 칸이 있는 플랜 줄인지 — 마이그레이션 전 DB · 데모에서는 이력 · 직원 주소 화면을 숨긴다 */
+  const itinTracked = plan => mode !== "demo" && !!plan && typeof plan.itin_version === "number";
+  // 이력: 새 판부터. 이전 · 이후는 일정 범위 통째라 크다 — 한 번에 limit 줄씩
+  async function itinHistory(planId, opts) {
+    if (mode === "demo") return [];
+    const o = Object.assign({ limit: 20, before: null }, opts);
+    let qy = (await client()).from("plan_itin_history").select("id, version, before, after, note, changed_by, changed_name, changed_via, changed_at")
+      .eq("plan_id", planId).order("version", { ascending: false }).limit(o.limit);
+    if (o.before != null) qy = qy.lt("version", o.before);
+    return check(await qy);
+  }
+  async function staffLinks(planId) {
+    if (mode === "demo") return [];
+    return check(await (await client()).from("plan_staff_links").select("id, staff_id, token, created_at, revoked_at").eq("plan_id", planId).order("created_at", { ascending: false }));
+  }
+  // 주소 만들기 — 배정된 활동 중인 직원만(DB 가 확인). 이미 살아 있는 주소가 있으면 그것이 온다
+  async function issueStaffLink(planId, staffId) {
+    if (mode === "demo") throw new Error("데모에서는 직원용 주소를 만들 수 없습니다 — 로그인 후 사용하세요");
+    return check(await (await client()).rpc("issue_staff_link", { p_plan: planId, p_staff: staffId }));
+  }
+  async function revokeStaffLink(linkId) {
+    if (mode === "demo") return false;
+    return check(await (await client()).rpc("revoke_staff_link", { p_link: linkId }));
+  }
+  // 직원용 읽기 주소: GET 한 번으로 JSON 이 오는 주소(로그인 · 머리글 없이). publishable 키는 공개 키라 주소에 넣어도 된다.
+  //   &p_since=<가진 판 번호> 를 붙이면 판이 그대로일 때 { version, changed_at, unchanged: true } 만 온다
+  const staffFeedUrl = token => `${CFG.supabaseUrl}/rest/v1/rpc/get_staff_plan?p_token=${encodeURIComponent(token)}&apikey=${encodeURIComponent(CFG.supabaseKey)}`;
+
   /* ---------- 고객 공유 ---------- */
   async function sharedPlan(token) {
     if (/^demo/.test(token) || sessionStorage.getItem(MODE_KEY) === "demo") {
@@ -405,5 +436,6 @@ window.Store = (function () {
     get hasSummaryCols() { return mode === "demo" || hasSummaryCols; },
     listPlans, getPlan, savePlan, createPlan, rotateShare, getFinance, saveFinance,
     members, saveMember, deleteMember, secrets, saveSecret, payments, savePayment, deletePayment, documents, addDocument,
-    uploadFile, removeFiles, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan };
+    uploadFile, removeFiles, fileUrl, staffList, assignments, setAssignment, importDemo, sharedPlan,
+    itinTracked, itinHistory, staffLinks, issueStaffLink, revokeStaffLink, staffFeedUrl };
 })();

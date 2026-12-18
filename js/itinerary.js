@@ -5,9 +5,18 @@
  *   Itin.drawGraph(상자) → 그린 타임라인 위에 갈래 그래프를 줄 위치에 맞춰 그린다 (너비가 바뀌면 다시 부른다).
  *     고객은 DB 함수 get_my_plans 가 내부 일정(task)을 빼고 주므로 여기서 줄을 거르지 않는다.
  *   Itin.check(T) → 저장하면 화면이 멈출 곳을 적은 글 목록 (비었으면 통과) — 관리자 › 일정 자료가 저장 전에 부른다.
+ *   Itin.diff(이전, 이후) → 두 판 사이에 바뀐 것을 항목 단위로 (관리자 › 일정 이력). 일정 항목은 고정 번호(items[].id)로 짝짓는다.
+ *
+ * 일정 항목 고정 번호 · 판 번호 (DB 가 정한다 — yahotravel 저장소 supabase/migrations/20261218000000_itinerary_versioning.sql)
+ *   - items[].id: 플랜 안 일련번호. 번호 없이 저장하면 DB 트리거가 붙이고, 한 번 붙은 번호는 바뀌지 않으며 지운 번호는 다시 쓰지 않는다.
+ *     다른 시스템(plans)은 이 번호로 같은 일정을 알아본다 — 화면은 번호를 지우거나 다시 매기지 않는다.
+ *     (타임라인의 it.i 는 그릴 때의 순서일 뿐 이 번호가 아니다)
+ *   - 일정 범위(SCHEDULE_KEYS)가 바뀔 때만 판 번호(plans.itin_version)가 오르고 이력(plan_itin_history)이 남는다.
  */
 window.Itin = (function () {
   const { esc, icon, toMin, KIND } = Shell;
+  // 일정 범위: 판 번호 · 이력 · 직원용 읽기 주소가 보는 칸 — DB 함수 private.itin_schedule 과 같아야 한다
+  const SCHEDULE_KEYS = ["dates", "dateLabels", "items", "places", "days", "flights", "meeting"];
 
   /* ---------- 일정 타임라인 (plans.iseohyun.com 의 타임라인과 같은 모양) ----------
    * 날짜가 바뀌면 「12/11(금) · 1일차 · 5개」 줄, 일정은 갈래 세로선 위의 점, 그날 밤 숙소는 날짜 사이에 「🛏 상호」 줄.
@@ -224,5 +233,81 @@ window.Itin = (function () {
     return out;
   }
 
-  return { timeline, drawGraph, dayLabel, check };
+  /* ---------- 두 판 사이에 바뀐 것 (관리자 › 일정 이력) ----------
+   * before · after: 이력 한 줄의 이전 · 이후(일정 범위 통째). 돌려주는 것: [{ op, area, id?, label, fields? }]
+   *   op: add(추가) · chg(바뀜) · del(빠짐) · etc(그 밖 — 순서만 바뀜 등)
+   *   area: 일정 · 장소 · 일자 · 날짜 · 항공 · 집결
+   *   fields(바뀜일 때): [{ name, from, to }] — 값은 사람이 읽는 짧은 글로 바꿔 둔다(장소 이름표 → 상호, 종류 → 이름)
+   * 일정 항목은 고정 번호(id)로 짝짓는다 — 사이에 하나를 넣어도 다른 항목은 「바뀜」이 아니다. */
+  const FIELD = { d: "일차", s: "시작", e: "끝", kind: "종류", title: "제목", place: "장소", from: "출발", via: "경유", to: "도착",
+    km: "거리(km)", min: "걸리는 시간", note: "메모", hotel: "숙소", meals: "식사", summary: "요약", name: "이름", ja: "현지 상호",
+    lat: "위도", lon: "경도", addr: "주소", tel: "전화", est: "시각 추정", meal: "식사 구분", tbd: "미정 메모", offmap: "지도 밖" };
+  const PLACE_KEYS = ["place", "from", "via", "to", "hotel"];
+  // 키 순서와 무관하게 견준다 (DB jsonb 는 키 순서를 바꿔 돌려준다)
+  const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v;
+  const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+  const cut = (s, n) => (s = String(s)).length > n ? s.slice(0, n - 1) + "…" : s;
+  function show(k, v, PL) {
+    if (v === undefined || v === null || v === "") return "없음";
+    if (typeof v === "boolean") return v ? "예" : "아니오";
+    if (PLACE_KEYS.includes(k) && typeof v === "string") return Shell.placeName(PL[v]) || v;
+    if (k === "kind") return Shell.kindOf(v)[1];
+    if (k === "min" && typeof v === "number") return Shell.dur(v);
+    if (Array.isArray(v)) return cut(v.map(x => x && typeof x === "object" ? Object.values(x).filter(y => y !== null && typeof y !== "object").join(" ") : x).filter(x => x !== "" && x != null).join(" · ") || "없음", 80);
+    if (typeof v === "object") return cut(Object.values(v).filter(y => y !== null && y !== "" && typeof y !== "object").join(" · ") || "…", 80);
+    return cut(v, 60);
+  }
+  const fieldsOf = (a, b, PLa, PLb, skip) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])]
+    .filter(k => !(skip || []).includes(k) && !same((a || {})[k], (b || {})[k]))
+    .map(k => ({ name: FIELD[k] || k, from: show(k, (a || {})[k], PLa), to: show(k, (b || {})[k], PLb) }));
+  function itemLabel(it, PL) {
+    const route = it.kind === "move" && it.from && it.to ? `${Shell.placeName(PL[it.from]) || it.from} → ${Shell.placeName(PL[it.to]) || it.to}` : "";
+    return [it.d ? `${it.d}일차` : "", it.s || "", it.title || route || Shell.kindOf(it.kind)[1]].filter(Boolean).join(" ");
+  }
+  function diff(before, after) {
+    const B = before && typeof before === "object" ? before : {}, A = after && typeof after === "object" ? after : {};
+    const PLb = B.places && typeof B.places === "object" ? B.places : {}, PLa = A.places && typeof A.places === "object" ? A.places : {};
+    const out = [];
+    // 일정 항목: 번호로 짝짓기 (번호가 없는 항목은 짝을 지을 수 없어 그 밖으로 센다)
+    const list = T => (Array.isArray(T.items) ? T.items : []).filter(it => it && typeof it === "object");
+    const byId = T => { const m = new Map(); list(T).forEach(it => { if (it.id != null && !m.has(it.id)) m.set(it.id, it); }); return m; };
+    const Bi = byId(B), Ai = byId(A);
+    list(A).forEach(it => {
+      if (it.id == null || Ai.get(it.id) !== it) return;
+      const old = Bi.get(it.id);
+      if (!old) out.push({ op: "add", area: "일정", id: it.id, label: itemLabel(it, PLa) });
+      else if (!same(old, it)) out.push({ op: "chg", area: "일정", id: it.id, label: itemLabel(it, PLa), fields: fieldsOf(old, it, PLb, PLa, ["id"]) });
+    });
+    list(B).forEach(it => { if (it.id != null && Bi.get(it.id) === it && !Ai.has(it.id)) out.push({ op: "del", area: "일정", id: it.id, label: itemLabel(it, PLb) }); });
+    const noId = T => list(T).filter(it => it.id == null).length;
+    if (noId(B) || noId(A)) out.push({ op: "etc", area: "일정", label: `번호 없는 일정 ${noId(B)}개 → ${noId(A)}개` });
+    if (!out.some(x => x.area === "일정") && !same(B.items, A.items)) out.push({ op: "etc", area: "일정", label: "일정 순서만 바뀜" });
+    // 장소
+    [...new Set([...Object.keys(PLb), ...Object.keys(PLa)])].forEach(k => {
+      const b = PLb[k], a = PLa[k];
+      if (same(b, a)) return;
+      const label = Shell.placeName(a || b) || k;
+      if (b === undefined) out.push({ op: "add", area: "장소", label });
+      else if (a === undefined) out.push({ op: "del", area: "장소", label });
+      else out.push({ op: "chg", area: "장소", label, fields: fieldsOf(b, a, PLb, PLa) });
+    });
+    // 일자별 숙소 · 식사 · 요약
+    const Db = Array.isArray(B.days) ? B.days : [], Da = Array.isArray(A.days) ? A.days : [];
+    for (let i = 0; i < Math.max(Db.length, Da.length); i++) {
+      if (same(Db[i], Da[i])) continue;
+      const label = `${i + 1}일차`;
+      if (Db[i] === undefined) out.push({ op: "add", area: "일자", label });
+      else if (Da[i] === undefined) out.push({ op: "del", area: "일자", label });
+      else out.push({ op: "chg", area: "일자", label, fields: fieldsOf(Db[i], Da[i], PLb, PLa, ["d"]) });
+    }
+    // 날짜 · 항공 · 집결: 통째로 견준다
+    const range = d => Array.isArray(d) && d.length ? (d.length > 1 ? `${d[0]} ~ ${d[d.length - 1]}` : String(d[0])) : "없음";
+    if (!same(B.dates, A.dates)) out.push({ op: "chg", area: "날짜", label: "여행 날짜", fields: [{ name: "날짜", from: range(B.dates), to: range(A.dates) }] });
+    else if (!same(B.dateLabels, A.dateLabels)) out.push({ op: "chg", area: "날짜", label: "날짜 이름", fields: [{ name: "이름", from: show("", B.dateLabels, PLb), to: show("", A.dateLabels, PLa) }] });
+    if (!same(B.flights, A.flights)) out.push({ op: "chg", area: "항공", label: "항공편", fields: [{ name: "항공", from: show("", B.flights, PLb), to: show("", A.flights, PLa) }] });
+    if (!same(B.meeting, A.meeting)) out.push({ op: "chg", area: "집결", label: "집결 안내", fields: [{ name: "집결", from: show("", B.meeting, PLb), to: show("", A.meeting, PLa) }] });
+    return out;
+  }
+
+  return { timeline, drawGraph, dayLabel, check, diff, SCHEDULE_KEYS };
 })();

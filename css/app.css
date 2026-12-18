@@ -494,6 +494,13 @@ a.yg-c:hover { outline: 2px solid var(--fg); outline-offset: 0; }
 .kit-row > svg { color: var(--muted); }
 .kit-row.on > svg { color: var(--fg); }
 .kit-row small { display: block; color: var(--muted); font-size: 12px; }
+/* 일정 이력 — 관리자 › 일정 이력 (판마다 카드 한 장, 안에 바뀐 항목 목록 · 옛 값은 줄을 그어 흐리게) */
+.hist-card { margin-bottom: 10px; }
+.hist-note { font-size: 13px; margin-top: 6px; }
+.hist-list { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; }
+.hist-list li { padding: 6px 0; border-top: 1px solid var(--line); }
+.hist-fields { font-size: 12.5px; color: var(--muted); margin: 3px 0 0 4px; line-height: 1.6; }
+.hist-fields s { text-decoration-color: var(--muted); }
 .doc-body { white-space: pre-wrap; font-size: 20px; line-height: 1.7; padding: 16px; border-radius: var(--r-md); background: #fff; color: #111; border: 1px solid var(--line); }
 .doc-ko { font-size: 14px; color: var(--muted); }
 .doc-ko > div { white-space: pre-wrap; margin-top: 6px; line-height: 1.6; }

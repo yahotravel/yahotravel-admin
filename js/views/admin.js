@@ -1,14 +1,18 @@
 /**
  * @file js/views/admin.js
  * @description 관리자 화면 (admin · staff). 비용 정보와 서류가 있는 화면이라 넓은 화면을 기준으로 만든다.
- *   하위 화면: 요약 | 비용 | 명단 | 입금 | 서류 | 일정 자료   (발행 서류 한 장은 docs.js — #/plans/<id>/admin/doc/<종류>)
+ *   하위 화면: 요약 | 비용 | 명단 | 입금 | 서류 | 일정 자료 | 일정 이력   (발행 서류 한 장은 docs.js — #/plans/<id>/admin/doc/<종류>)
  *   일정 자료는 저장 전에 Itin.check(itinerary.js)로 화면이 멈출 모양을 걸러 낸다. 계산(calc · priceText)은 docs.js 도 같이 쓴다.
+ *   일정 항목 번호 · 판 번호 · 이력은 DB 가 정한다(itinerary.js 머리글). 화면은 판 번호를 보여 주고, 저장할 때 근거(itin_note)를 함께 보내며,
+ *     일정 이력(Itin.diff)과 직원용 읽기 주소(요약 — 배정된 직원마다 하나, 만들기 · 끊기)를 다룬다. 이 칸이 없는 DB · 데모에서는 숨긴다(Store.itinTracked).
  *   저장소 파일(plan-files): 목록에서 지우거나 새 파일로 바꾸면 DB 저장이 끝난 뒤 옛 파일을 저장소에서도 지운다(saveList · 비용 「저장」).
  *     저장이 실패하면 방금 올린 파일을 도로 지운다. 「일정 자료」 글상자(JSON)로 목록을 고친 것은 파일을 지우지 않는다 — 통째로 붙여 넣는 도구라 되돌릴 수 없는 삭제를 걸지 않는다.
  */
 window.AdminView = (function () {
   const { esc, icon, won, yen, num, fmtDate, STATUS, pick, planColor } = Shell;
-  const SUBS = [["summary", "home", "요약"], ["budget", "wallet", "비용"], ["members", "users", "명단"], ["payments", "check", "입금"], ["docs", "file-text", "서류"], ["data", "edit", "일정 자료"]];
+  const SUBS = [["summary", "home", "요약"], ["budget", "wallet", "비용"], ["members", "users", "명단"], ["payments", "check", "입금"], ["docs", "file-text", "서류"], ["data", "edit", "일정 자료"], ["history", "clock", "일정 이력"]];
+  // DB 시각(timestamptz) → 이 기기 시각 「2026.12.18 14:03」
+  const when = ts => { const d = new Date(ts); return ts && !isNaN(d) ? `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "—"; };
   const ST = { receipt: ["결제 완료", "p3"], booked: ["예약 · 현장 결제", "p1"], onsite: ["현장 정산 예정", ""], unverified: ["증빙 없음", "p5"] };
   // 비용 항목 상태 배지 — 표에 없는 상태는 저장된 글자를 그대로(이스케이프해서) 보여 준다
   const stBadge = k => { const st = pick(ST, k, null); return `<span class="badge ${st ? st[1] : ""}">${st ? st[0] : esc(k)}</span>`; };
@@ -38,7 +42,9 @@ window.AdminView = (function () {
   }
 
   function subnav(plan, cur) {
-    return `<nav class="subnav">${SUBS.map(([id, ic, l]) => `<a href="#/plans/${plan.id}/admin/${id}" class="${id === cur ? "on" : ""}">${icon(ic, "ic-14")}${l}</a>`).join("")}</nav>`;
+    // 일정 이력은 일정 판 번호가 있는 DB 에서만 (데모 · 마이그레이션 전 DB 에서는 탭을 숨긴다)
+    const subs = SUBS.filter(([id]) => id !== "history" || Store.itinTracked(plan));
+    return `<nav class="subnav">${subs.map(([id, ic, l]) => `<a href="#/plans/${plan.id}/admin/${id}" class="${id === cur ? "on" : ""}">${icon(ic, "ic-14")}${l}</a>`).join("")}</nav>`;
   }
 
   /* ---------- 계산 ---------- */
@@ -71,6 +77,7 @@ window.AdminView = (function () {
       else if (sub === "payments") await payments(box, plan);
       else if (sub === "docs") await docs(box, plan);
       else if (sub === "data") data(box, plan);
+      else if (sub === "history") await history(box, plan);
       box.classList.remove("muted");
     } catch (e) { box.innerHTML = `<div class="note-box warn">불러오지 못했습니다: ${esc(e.message)}</div>`; }
   }
@@ -106,6 +113,7 @@ window.AdminView = (function () {
           ${tcs.length ? tcs.map(s => `<label style="display:flex;gap:8px;align-items:center;font-size:14px;padding:3px 0"><input type="checkbox" data-assign="${esc(s.id)}" ${assigned.includes(s.id) ? "checked" : ""}> ${esc(s.display_name)} <span class="badge">${esc(s.role)}</span></label>`).join("") : '<div class="muted" style="font-size:13px">직원 목록을 볼 수 없습니다</div>'}
         </div>
       </div>
+      ${Store.itinTracked(plan) ? '<div class="card" id="staff-links" style="margin-top:12px"></div>' : ""}
       <h2>플랜 정보</h2>
       <div class="card"><form class="form" id="pf">
         <label class="full">상품명<input class="inp" name="title" value="${esc(plan.title)}" maxlength="120"></label>
@@ -133,7 +141,13 @@ window.AdminView = (function () {
       try { Object.assign(plan, await Store.rotateShare(plan.id)); Shell.toast("새 주소로 바꿨습니다"); summary(box, plan); }
       catch (err) { b.disabled = false; Shell.toast(err.message); }
     };
-    box.querySelectorAll("[data-assign]").forEach(c => c.onchange = async () => { try { await Store.setAssignment(plan.id, c.dataset.assign, c.checked); Shell.toast("배정을 바꿨습니다"); } catch (err) { Shell.toast(err.message); c.checked = !c.checked; } });
+    const linksBox = box.querySelector("#staff-links");
+    if (linksBox) staffLinks(linksBox, plan, staff);
+    box.querySelectorAll("[data-assign]").forEach(c => c.onchange = async () => {
+      try { await Store.setAssignment(plan.id, c.dataset.assign, c.checked); Shell.toast("배정을 바꿨습니다"); }
+      catch (err) { Shell.toast(err.message); c.checked = !c.checked; }
+      if (linksBox) staffLinks(linksBox, plan, staff);   // 배정이 바뀌면 직원용 주소 목록도 (배정에서 빼면 그 사람 주소는 DB 가 막는다)
+    });
     box.querySelector("#pf").onsubmit = async e => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
@@ -144,6 +158,46 @@ window.AdminView = (function () {
         Shell.toast("저장했습니다"); App.refresh();
       } catch (err) { Shell.toast(err.message); }
     };
+  }
+
+  /* ---------- 직원용 읽기 주소 (요약 안의 카드) ----------
+   * plans 같은 다른 프로그램이 이 주소로 플랜의 일정(일정 범위, 내부 일정 포함)과 판 번호를 읽어 간다(DB 함수 get_staff_plan).
+   * 배정된 직원마다 하나. 끊으면 바로 읽히지 않고 되살리지 않는다(필요하면 새로 만든다).
+   * 배정에서 빼거나 직원을 비활성으로 바꾸면 그 사람의 주소는 DB 가 저절로 막는다 — 여기서는 지금 배정된 직원만 보여 준다. */
+  async function staffLinks(el, plan, staff) {
+    const head = `<h3>${icon("link", "ic-14")} 직원용 읽기 주소 <span class="muted" style="font-weight:400;font-size:13px">· 일정 판 ${esc(plan.itin_version)}</span></h3>`;
+    let assigned, links;
+    try { [assigned, links] = await Promise.all([Store.assignments(plan.id), Store.staffLinks(plan.id)]); }
+    catch (e) { el.innerHTML = head + `<div class="note-box warn">불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
+    const people = staff.filter(s => assigned.includes(s.id));
+    const live = id => links.find(l => l.staff_id === id && !l.revoked_at);
+    const cut = links.filter(l => l.revoked_at).length;
+    el.innerHTML = head + `
+      <p class="muted" style="font-size:13px;margin:0 0 8px">plans 같은 다른 프로그램이 이 주소로 일정(내부 일정 포함)과 판 번호를 읽어 갑니다. 원가 · 명단 · 연락처는 들어 있지 않습니다.
+        배정된 직원마다 따로 만들고, 끊으면 바로 읽히지 않습니다. 주소는 받을 사람에게만 보내 주세요.</p>
+      ${people.length ? people.map(s => { const l = live(s.id); return `<div class="spread" style="padding:6px 0;border-top:1px solid var(--line)">
+          <span style="font-size:14px">${esc(s.display_name)} <span class="badge">${esc(s.role)}</span>${s.is_active ? "" : ' <span class="badge p5">비활성 — 읽히지 않음</span>'}${l ? ` <span class="muted" style="font-size:12px">${esc(when(l.created_at))} 만듦</span>` : ""}</span>
+          <span class="row-actions">${l ? `<button class="btn sm" data-link-copy="${esc(l.id)}">${icon("copy", "ic-14")} 주소 복사</button><a class="btn sm" href="${esc(Store.staffFeedUrl(l.token))}" target="_blank" rel="noopener">${icon("external", "ic-14")} 열어 보기</a><button class="btn sm danger" data-link-cut="${esc(l.id)}">끊기</button>`
+            : `<button class="btn sm" data-link-new="${esc(s.id)}" ${s.is_active ? "" : "disabled"}>${icon("plus", "ic-14")} 주소 만들기</button>`}</span></div>`; }).join("")
+        : '<div class="muted" style="font-size:13px">배정된 직원이 없습니다 — 위 「TC 배정」에서 먼저 배정하세요</div>'}
+      ${cut ? `<div class="muted" style="font-size:12px;margin-top:6px">끊은 주소 ${cut}개 — 다시 읽히지 않습니다</div>` : ""}`;
+    const nameOf = id => (staff.find(s => s.id === id) || {}).display_name || "";
+    el.querySelectorAll("[data-link-copy]").forEach(b => b.onclick = () => { const l = links.find(x => x.id === b.dataset.linkCopy); if (l) Shell.copyText(Store.staffFeedUrl(l.token), "직원용 읽기 주소를 복사했습니다 — 받을 사람에게만 보내 주세요"); });
+    el.querySelectorAll("[data-link-new]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await Store.issueStaffLink(plan.id, b.dataset.linkNew); Shell.toast(`${nameOf(b.dataset.linkNew)}의 주소를 만들었습니다 — 「주소 복사」로 보내 주세요`); }
+      catch (err) { Shell.toast(err.message); }
+      staffLinks(el, plan, staff);
+    });
+    el.querySelectorAll("[data-link-cut]").forEach(b => b.onclick = async () => {
+      const l = links.find(x => x.id === b.dataset.linkCut); if (!l) return;
+      // 되돌릴 수 없다 — 이 주소로 읽던 프로그램(plans 등)은 「원본에 닿지 않음」이 된다
+      if (!confirm(`${nameOf(l.staff_id)}의 직원용 읽기 주소를 끊을까요?\n이 주소로는 더 이상 일정을 읽을 수 없습니다 — 되돌릴 수 없고, 필요하면 새 주소를 만들어 다시 보내야 합니다.`)) return;
+      b.disabled = true;
+      try { Shell.toast(await Store.revokeStaffLink(l.id) ? "주소를 끊었습니다 — 이제 읽히지 않습니다" : "이미 끊긴 주소입니다"); }
+      catch (err) { Shell.toast(err.message); }
+      staffLinks(el, plan, staff);
+    });
   }
 
   /* ---------- 비용 ----------
@@ -575,20 +629,34 @@ window.AdminView = (function () {
   }
   /* ---------- 일정 자료 ---------- */
   function data(box, plan) {
+    const tracked = Store.itinTracked(plan);   // 일정 항목 번호 · 판 번호 · 이력이 있는 DB
     box.innerHTML = `<p class="muted" style="font-size:13px;margin-top:0">일정 · 장소 · 항공 · 연락처 · 보험 · 고객 안내문이 모두 이 자료 하나에 있습니다. 여기를 고치면 TC · 고객 화면이 같이 바뀝니다.
       <b>개인정보(고객 이름 · 여권 · 전화)는 넣지 마세요</b> — 명단은 「명단」에서 따로 관리합니다. 항목별 입력 화면은 다음 단계에서 붙입니다.</p>
+      ${tracked ? `<div class="note-box" style="font-size:13px">일정 판 <b>${esc(plan.itin_version)}</b> · ${esc(when(plan.itin_changed_at))}에 바뀜 · <a href="#/plans/${esc(plan.id)}/admin/history">일정 이력 보기</a>
+        <div class="muted" style="margin-top:4px">일정 항목(items)의 <code>"id"</code>는 고정 번호입니다 — 지우거나 바꾸지 마세요. 새 일정은 번호 없이 넣으면 저장할 때 붙습니다.
+          일정 · 장소 · 일자(숙소 · 식사) · 날짜 · 항공 · 집결을 고치면 판이 오르고 이력이 남습니다.</div></div>` : ""}
       <div class="row-actions" style="margin-bottom:8px">
         <button class="btn" data-q="insurance">보험 정보 칸으로</button><button class="btn" data-q="contacts">연락처 칸으로</button><button class="btn" data-q="meeting">집결 칸으로</button></div>
       <textarea class="inp" id="json" rows="28" style="width:100%;font-family:var(--font-mono);font-size:12px" spellcheck="false">${esc(JSON.stringify(plan.itinerary, null, 2))}</textarea>
-      <div class="row-actions" style="margin-top:8px"><button class="btn primary" id="save">저장</button><span class="muted" id="msg" style="font-size:13px"></span></div>
+      <div class="row-actions" style="margin-top:8px">${tracked ? '<input class="inp" id="note" maxlength="200" placeholder="근거 (선택) — 예: 일정표 12/18판, 호텔 변경 메일" style="flex:1;min-width:220px">' : ""}<button class="btn primary" id="save">저장</button><span class="muted" id="msg" style="font-size:13px"></span></div>
       <div id="errs"></div>`;
     const ta = box.querySelector("#json"), readAt = plan.updated_at;   // readAt: 이 글상자를 채운 때의 판 — 그 뒤 남이 고쳤으면 저장하지 않는다
     const msg = box.querySelector("#msg"), errs = box.querySelector("#errs"), saveBtn = box.querySelector("#save");
     const MAX_SHOWN = 12;   // 고칠 곳은 이만큼만 보여 준다 (하나를 고치면 여럿이 같이 풀리는 일이 많다)
     box.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { const i = ta.value.indexOf(`"${b.dataset.q}"`); if (i >= 0) { ta.focus(); ta.setSelectionRange(i, i + b.dataset.q.length + 2); ta.scrollTop = ta.value.slice(0, i).split("\n").length * 15 - 60; } });
+    // 저장 결과 알림: 판이 올랐는지, DB 가 새로 번호를 붙인 일정이 있는지 (트리거는 항목 순서를 바꾸지 않으므로 자리끼리 견준다)
+    const savedNote = (sentIds, was) => {
+      if (!tracked) return "저장했습니다";
+      const got = (Array.isArray(plan.itinerary.items) ? plan.itinerary.items : []).map(it => it && it.id);
+      const fresh = got.filter((id, i) => id != null && String(id) !== String(sentIds[i]));
+      return `저장했습니다 · ${plan.itin_version === was ? `일정 판 ${plan.itin_version} 그대로(일정 범위는 바뀌지 않음)` : `일정 판 ${was} → ${plan.itin_version}`}`
+        + (fresh.length ? ` · 새 일정 ${fresh.length}개에 번호를 붙였습니다(${fresh.slice(0, 5).map(x => "#" + x).join(", ")}${fresh.length > 5 ? " …" : ""})` : "");
+    };
     const save = async v => {
       saveBtn.disabled = true;   // 저장이 끝나기 전에 또 누르면 두 번째는 「남이 고쳤다」로 막힌다
-      try { Object.assign(plan, await Store.savePlan(plan.id, { itinerary: v }, readAt)); Shell.toast("저장했습니다"); App.refresh(); }
+      const note = tracked ? box.querySelector("#note").value.trim() : "";
+      const sentIds = (Array.isArray(v.items) ? v.items : []).map(it => it && it.id), was = plan.itin_version;
+      try { Object.assign(plan, await Store.savePlan(plan.id, Object.assign({ itinerary: v }, note ? { itin_note: note } : {}), readAt)); Shell.toast(savedNote(sentIds, was), { ms: 6000 }); App.refresh(); }
       catch (e) { saveBtn.disabled = false; msg.textContent = e.message; Shell.toast(e.message); }   // 충돌 안내는 사라지지 않게 버튼 옆에도 남긴다
     };
     saveBtn.onclick = () => {
@@ -607,6 +675,50 @@ window.AdminView = (function () {
       const force = errs.querySelector("#force");
       if (force) force.onclick = () => { if (confirm("고칠 곳이 남은 채로 저장하면 TC · 고객 화면이 열리지 않을 수 있습니다.\n그래도 저장할까요?")) { errs.innerHTML = ""; save(v); } };
     };
+  }
+
+  /* ---------- 일정 이력 ----------
+   * 일정 범위(일정 · 장소 · 일자 · 날짜 · 항공 · 집결)가 바뀔 때마다 DB 트리거가 남긴 이력(plan_itin_history). 새 판부터 20판씩.
+   * 한 판에서 바뀐 것은 Itin.diff 로 항목 단위로 보여 준다 — 일정 항목은 고정 번호(#)로 짝지어 「추가 · 바뀜 · 빠짐」. */
+  const OP = { add: ["추가", "p3"], chg: ["바뀜", "p1"], del: ["빠짐", "p5"], etc: ["그 밖", ""] };
+  const VIA = { service_role: "서버 작업", sql: "SQL 직접" };
+  function histCard(h) {
+    const ch = Itin.diff(h.before, h.after);
+    const who = [h.changed_name, VIA[h.changed_via]].filter(Boolean).join(" · ") || "누군지 모름";
+    return `<div class="card hist-card">
+      <div class="spread"><b>판 ${esc(h.version)}</b><span class="muted" style="font-size:13px">${esc(when(h.changed_at))} · ${esc(who)}</span></div>
+      ${h.note ? `<div class="hist-note">근거: ${esc(h.note)}</div>` : ""}
+      ${ch.length ? `<ul class="hist-list">${ch.map(c => `<li><span class="badge ${OP[c.op][1]}">${OP[c.op][0]}</span> <span class="muted">${esc(c.area)}</span> ${c.id != null ? `<b>#${esc(c.id)}</b> ` : ""}${esc(c.label)}
+          ${c.fields && c.fields.length ? `<div class="hist-fields">${c.fields.map(f => `${esc(f.name)}: <s>${esc(f.from)}</s> → ${esc(f.to)}`).join("<br>")}</div>` : ""}</li>`).join("")}</ul>`
+        : '<div class="muted" style="font-size:13px;margin-top:6px">바뀐 칸을 찾지 못했습니다(값의 모양만 바뀜)</div>'}
+    </div>`;
+  }
+  async function history(box, plan) {
+    if (!Store.itinTracked(plan)) {
+      box.innerHTML = `<div class="note-box">${Store.mode === "demo" ? "데모에는 일정 이력이 없습니다 — 로그인해서 보세요." : "이 DB 에는 아직 일정 판 번호가 없습니다(마이그레이션 20261218000000 전)."}</div>`;
+      return;
+    }
+    const PAGE = 20;
+    const rows = await Store.itinHistory(plan.id, { limit: PAGE });
+    box.innerHTML = `<div class="spread" style="margin-bottom:12px"><div><b>일정 판 ${esc(plan.itin_version)}</b> <span class="muted" style="font-size:13px">· ${esc(when(plan.itin_changed_at))}에 바뀜</span></div>
+        <span class="muted" style="font-size:12px">일정 · 장소 · 일자(숙소 · 식사) · 날짜 · 항공 · 집결이 바뀔 때마다 남습니다. 서류 체크 · 홍보물 · 연락처 · 결제 · 명단은 남지 않습니다.</span></div>
+      <div id="hist"></div><div id="hist-more" style="text-align:center;margin-top:14px"></div>`;
+    const list = box.querySelector("#hist"), more = box.querySelector("#hist-more");
+    const START = `<div class="muted" style="font-size:13px;text-align:center">이력의 처음입니다 — 판 1은 플랜을 만든 때나 일정 판 번호를 처음 붙인 때(2026-12-18)이고, 그 전의 변경은 남아 있지 않습니다.</div>`;
+    const add = page => {
+      list.insertAdjacentHTML("beforeend", page.map(histCard).join(""));
+      // 이보다 옛 판이 더 있을 수 있다 — 이력의 가장 옛 줄은 판 2(판 1 → 2)다
+      const last = page[page.length - 1], left = page.length === PAGE && last.version > 2 ? last.version : null;
+      more.innerHTML = left ? `<button class="btn" id="more-btn">더 보기 (판 ${esc(left - 1)}부터)</button>` : START;
+      const b = more.querySelector("#more-btn");
+      if (b) b.onclick = async () => {
+        b.disabled = true;
+        try { add(await Store.itinHistory(plan.id, { limit: PAGE, before: left })); }
+        catch (e) { b.disabled = false; Shell.toast(e.message); }
+      };
+    };
+    if (!rows.length) { list.innerHTML = `<div class="muted" style="font-size:14px">아직 바뀐 적이 없습니다 — 「일정 자료」에서 일정을 고치면 여기에 남습니다.</div>`; return; }
+    add(rows);
   }
 
   return { render, calc, priceText };
