@@ -177,7 +177,8 @@ window.App = (function () {
     Shell.setRail(""); Shell.setTabs([]); Shell.setTitle("야호트래블 플랜"); Shell.setPanel("야호트래블", "");
     const gerr = Store.takeOAuthError();
     el.innerHTML = `<div class="login"><div class="card">
-        <p class="muted" style="font-size:14px;margin:0">왼쪽 아래 ${icon("log-in", "ic-14")} 로그인 버튼을 누르면 구글 계정으로 들어옵니다. (휴대폰은 왼쪽 위 메뉴 안)</p>
+        <b>로그인</b><p class="muted" style="font-size:14px;margin:4px 0 12px">구글 계정으로 들어옵니다. 왼쪽 아래 ${icon("log-in", "ic-14")} 버튼(휴대폰은 왼쪽 위 메뉴 안)으로도 할 수 있습니다.</p>
+        <button class="btn primary" data-app="login">${icon("log-in", "ic-14")} 구글 계정으로 로그인</button>
         ${gerr ? `<div class="note-box warn">구글 로그인 실패: ${esc(gerr)}</div>` : ""}</div>
       ${(window.DEMO_PLANS || []).length ? `<div class="card" style="margin-top:12px"><b>데모로 둘러보기</b><p class="muted" style="font-size:13px;margin:4px 0 10px">로그인 없이 0112 북해도 자료로 화면을 봅니다. 참가자는 가짜 이름이고, 고친 내용은 이 브라우저에만 남습니다.</p>
         <button class="btn" id="demo">데모 시작</button></div>` : ""}</div>`;

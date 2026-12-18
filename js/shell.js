@@ -11,7 +11,7 @@
  *     — 이 줄과 index.html · share.html 의 ?v= 를 함께 바꾸고, 어긋난 곳이 없는지 검사한다.
  */
 window.AppVersion = "v0.2.0";
-window.SiteVersion = "20261219v58";
+window.SiteVersion = "20261219v59";
 
 Object.assign(window.Shell, (function () {
   const { icon, esc, readSettings, saveSettings, applySettings, mq } = Shell;
